@@ -50,6 +50,7 @@ struct Inspection: Codable, Identifiable, Equatable {
     var template: Template?
     var checklist: Checklist?
     var business: Business?
+    var web: WebSnapshot?
     private(set) var signature: Signature?
     mutating func sign(_ png: Data) {
         guard canSign, !png.isEmpty else { return }

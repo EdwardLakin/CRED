@@ -11,15 +11,15 @@ enum Report {
         }
     }
 
-    static func export(_ job: Inspection) throws -> URL {
+    static func export(_ job: Inspection, archive: Archive) throws -> URL {
         guard job.reviewed && job.reviewable && job.signature != nil else { throw Failure.draft }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("CRED-\(UUID().uuidString).pdf")
-        let data = try render(job, draft: false)
+        let data = try render(job, draft: false, archive: archive)
         try data.write(to: output, options: [.atomic, .completeFileProtection])
         return output
     }
 
-    static func render(_ job: Inspection, draft: Bool) throws -> Data {
+    static func render(_ job: Inspection, draft: Bool, archive: Archive) throws -> Data {
         guard job.readyForApproval, draft || (job.reviewed && job.reviewable && job.signature != nil) else {
             throw Failure.draft
         }

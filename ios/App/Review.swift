@@ -24,6 +24,7 @@ struct ReportHeading: View {
 }
 
 struct ReviewScreen: View {
+    @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let edit: (Finding) -> Void
     let add: () -> Void
@@ -56,7 +57,7 @@ struct ReviewScreen: View {
             ForEach(job.findings) { item in
                 Button { edit(item) } label: {
                     HStack(spacing: 12) {
-                        if let id = item.photoIDs.first, let photo = photoPreview(item.displayed(id), size: 260) {
+                        if let id = item.photoIDs.first, let photo = photoPreview(archive, item.displayed(id), size: 260) {
                             Image(uiImage: photo).resizable().scaledToFill()
                                 .frame(width: 84, height: 76).clipShape(RoundedRectangle(cornerRadius: 8))
                         } else {

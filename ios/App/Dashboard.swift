@@ -44,6 +44,12 @@ extension View {
 }
 
 struct Dashboard: View {
+    let account: LinkedWorkspace?
+    let connect: (LinkedWorkspace?) throws -> Void
+    @StateObject private var sync = SyncProgress()
+    @State private var panel = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.inspectionArchive) private var archive
     @State private var jobs: [Inspection] = []
     @State private var path: [DashboardRoute] = []
     @State private var ready = false
@@ -56,7 +62,7 @@ struct Dashboard: View {
 
     private func load() {
         do {
-            preferences = try archive.loadPreferences(defaultInspector: defaultInspector)
+            preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
             jobs = try archive.load()
             failure = ""
             ready = true
@@ -70,7 +76,10 @@ struct Dashboard: View {
         var job = job
         job.business = preferences.business
         try archive.insert(job, into: &jobs)
-        if preferences.inspector.isEmpty { defaultInspector = job.inspector; preferences.inspector = job.inspector }
+        if preferences.inspector.isEmpty {
+            if account == nil { defaultInspector = job.inspector }
+            preferences.inspector = job.inspector
+        }
         query = ""
         filter = .all
         path = [.workspace(job.id)]
@@ -84,11 +93,16 @@ struct Dashboard: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Inspections").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                         if ready {
-                            Label {
-                                Text("Saved on this device").foregroundStyle(Color.credMuted)
-                            } icon: {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                            }.font(.subheadline).padding(.top, -8)
+                            Button { panel = true } label: {
+                                HStack {
+                                    Image(systemName: account == nil ? "iphone" : "icloud")
+                                    Text(account == nil ? "Saved on this device" : (sync.message.isEmpty ? "Saved locally" : sync.message))
+                                        .lineLimit(2)
+                                    Spacer()
+                                    Text(account == nil ? "Connect" : "Sync")
+                                    Image(systemName: "chevron.right")
+                                }.font(.subheadline).foregroundStyle(Color.credBlue)
+                            }
                             searchControls
                             recent
                         } else if !failure.isEmpty {
@@ -109,11 +123,33 @@ struct Dashboard: View {
                         NewInspectionScreen(inspector: preferences.inspector, templates: preferences.templates, start: start)
                     case .workspace(let id):
                         if let index = jobs.firstIndex(where: { $0.id == id }) {
-                            Workspace(jobs: $jobs, index: index, preferences: preferences)
+                            Workspace(jobs: $jobs, index: index, preferences: preferences, account: account)
                         }
                     }
                 }
                 .task { if !ready { load() } }
+                .sheet(isPresented: $panel) {
+                    SyncPanel(account: account, connect: connect, sync: sync, jobs: $jobs)
+                }
+                .task(id: SyncTrigger(active: ready && phase == .active && path.isEmpty && !settings, tick: sync.trigger)) {
+                    guard let account, ready, phase == .active, path.isEmpty, !settings else { return }
+                    var delay = 3
+                    while !Task.isCancelled {
+                        if sync.running {
+                            try? await Task.sleep(for: .seconds(1))
+                            continue
+                        }
+                        guard !sync.blocked else { return }
+                        let ok = await sync.sync(account: account, archive: archive, jobs: $jobs,
+                                                canApply: { path.isEmpty && !settings && phase == .active })
+                        if Task.isCancelled { return }
+                        try? await Task.sleep(for: .seconds(ok ? 300 : delay))
+                        delay = ok ? 3 : min(180, delay * 2)
+                    }
+                }
+                .onChange(of: path) { _, route in
+                    if route.isEmpty { sync.problems = [:]; sync.trigger += 1 }
+                }
                 .fullScreenCover(isPresented: $settings) {
                     CredSettings(draft: preferences, persistTemplates: { templates in
                         var next = preferences
@@ -123,7 +159,7 @@ struct Dashboard: View {
                     }) { next in
                         try archive.writePreferences(next)
                         preferences = next
-                        defaultInspector = next.inspector
+                        if account == nil { defaultInspector = next.inspector }
                     }
                 }
         }.preferredColorScheme(preferences.appearance.scheme).tint(Color.credBlue)
@@ -160,7 +196,7 @@ struct Dashboard: View {
             }
             ForEach(matches) { job in
                 Button { path.append(.workspace(job.id)) } label: {
-                    InspectionCard(job: job)
+                    InspectionCard(job: job, state: account == nil ? nil : (sync.problems[job.id] != nil ? "Check sync" : job.needsSync ? "Pending" : "Synced"))
                 }
             }
         }
@@ -168,7 +204,9 @@ struct Dashboard: View {
 }
 
 private struct InspectionCard: View {
+    @Environment(\.inspectionArchive) private var archive
     let job: Inspection
+    let state: String?
     private var date: String {
         if Calendar.current.isDateInToday(job.date) { return "Today" }
         if Calendar.current.isDateInYesterday(job.date) { return "Yesterday" }
@@ -181,7 +219,7 @@ private struct InspectionCard: View {
     var body: some View {
         HStack(spacing: 12) {
             Group {
-                if let id = job.coverID, let thumb = photoPreview(id, size: 320) {
+                if let id = job.coverID, let thumb = photoPreview(archive, id, size: 320) {
                     Image(uiImage: thumb).resizable().scaledToFill()
                 } else {
                     ZStack {
@@ -194,6 +232,7 @@ private struct InspectionCard: View {
                 Text(job.asset).font(.headline).lineLimit(2)
                 Text("\(date) · \(job.findings.count) \(job.findings.count == 1 ? "item" : "items")")
                     .font(.subheadline).foregroundStyle(Color.credMuted)
+                if let state { Text(state).font(.caption).foregroundStyle(Color.credMuted) }
                 let color = job.isApproved ? Color(red: 0, green: 0.45, blue: 0.14) : Color.credBlue
                 HStack(spacing: 4) {
                     if job.isApproved { Image(systemName: "checkmark.circle.fill") }
@@ -207,3 +246,5 @@ private struct InspectionCard: View {
             .contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }
+
+private struct SyncTrigger: Equatable { let active: Bool; let tick: Int }

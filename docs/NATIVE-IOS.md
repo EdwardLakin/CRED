@@ -8,6 +8,10 @@ Keep the web workspace and its customer links running. Add a SwiftUI iPhone and 
 
 A field test should start with an asset, capture an observation and photos under that asset, confirm the inspector's words and rating, and produce a reviewed document before leaving the site. Measure time from first capture to approved PDF, corrections per dictated finding, missing photos, duplicate uploads and recovery after interruption. Never record evidence or speech content in analytics.
 
+## Offline sync pilot
+
+The current branch adds optional native draft sync. See [the pilot runbook](IOS-SYNC.md) for its scope, web deployment dependency and device checks. The original preview descriptions below record earlier milestones.
+
 ## Repository audit
 
 This is a source and unit-test audit. Deployment, live database policies, secrets, paid subscriptions, actual mail delivery and device performance remain unverified. The September snapshot in docs/STATE.md is historical. Verify current environments independently before rollout.

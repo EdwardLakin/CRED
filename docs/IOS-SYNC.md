@@ -1,0 +1,19 @@
+# CRED internal sync pilot
+
+The iOS client uses the first-party CRED sign-in page and POST /api/ios/v1/sync on cred.profixiq.com. The route is in the web project. Building the iOS application alone does not deploy it. Deploy the matching web route and dependency changes through the web release process before testing live sync. No database migration or new service credential is included. Until the endpoint is available, use device-only mode. The TestFlight task does not change production web hosting.
+
+## Scope
+
+- Tap Connect on the dashboard, sign in, tap Continue, verify the organization and choose Connect workspace. Original device-only inspections and preferences remain in their own directory. New linked inspections use a protected local directory scoped to both user and organization. The selected workspace remains accessible offline until disconnected. Disconnect on a shared device. Disconnecting clears the web session and hides local data, retaining pending files for the same account.
+- Only signed-in, billing-eligible owners, admins and inspectors working on their own capturing drafts are supported. Download an eligible draft from Sync before going offline. The list shows the latest 100. Workflow-bound sessions, excluded evidence, PDFs, video, audio and sessions over 500 attachments require the web platform. Native scanned images are supported. Custom templates, inspector preferences, local approval, signatures and exported PDFs stay local. Web reports use the existing web review and approval process.
+- The local index holds the last acknowledged web snapshot. Changes are retried on the next foreground attempt, after reconnecting or via Sync now. A saved finding can upload during capture. Return to the dashboard to pull web changes. The app does not perform transfers while suspended. Web draft updates can apply only when there is no active editor or recovery draft. Confirm approval independently on each platform.
+- The mobile projection contains the name, note, assigned severity, timestamp, evidence grouping and ordered display images. Marked copies upload as displayed, with unmarked originals kept on the source device. Attachments can be appended to an existing image group. Replacing or removing already synced images, changing their order, renaming a synced item, converting a note to photos and reordering synced items require manual reconciliation. Resolve conflicts by retaining the intended version on both sides before retrying. Never remove a pending local record just to clear a warning.
+- Session and capture UUIDs are stable. An interrupted request can leave a draft or an unreferenced private upload on the server. Retries reuse the same path. An inspection is synced one item at a time, not as one database transaction. A partial inspection may be visible in the web workspace before the final acknowledgement. Compare counts before web review.
+
+## Device verification with fictional data
+
+1. Start in device-only mode. Create one local inspection. Connect a test account and confirm that record is absent. Disconnect and verify it is still available locally.
+2. Download a test web draft with two photo groups. Enter Airplane Mode, add a new observation with three photos, markup and a severity, save, force quit, reopen and verify all evidence.
+3. Reconnect, interrupt one upload, reopen, return to the dashboard and retry twice. Verify one web session, one note per group, the expected attachment order and the correct severity. Repeat with 50 images across 25 groups.
+4. Edit a note on the web. Confirm a clean device receives it. Edit both versions offline and verify the conflict retains both copies. Verify web approval prevents further uploads. Confirm settings, device approval, signature and local PDF were not transferred.
+5. Test an expired login, a reviewer, quota rejection, a different organization and account removal. Confirm reconnect never transfers queued work to a different workspace.

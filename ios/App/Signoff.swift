@@ -3,6 +3,7 @@ import PencilKit
 import PDFKit
 
 struct ApproveScreen: View {
+    @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let savedSignature: Data?
     let finish: (Inspection) throws -> Void
@@ -34,7 +35,7 @@ struct ApproveScreen: View {
                             do {
                                 try archive.checkFiles(job)
                                 let draft = job.approvalDraft(inspector: name)
-                                let data = try Report.render(draft, draft: true)
+                                let data = try Report.render(draft, draft: true, archive: archive)
                                 guard let document = PDFDocument(data: data) else { throw Report.Failure.missing }
                                 preview = document
                             } catch { failure = error.localizedDescription }

@@ -1,0 +1,215 @@
+import SwiftUI
+import WebKit
+import Network
+
+private struct InspectionArchiveKey: EnvironmentKey {
+    static let defaultValue = deviceArchive
+}
+
+extension EnvironmentValues {
+    var inspectionArchive: Archive {
+        get { self[InspectionArchiveKey.self] }
+        set { self[InspectionArchiveKey.self] = newValue }
+    }
+}
+
+struct WorkspaceRoot: View {
+    @AppStorage("cred.workspace.v1") private var stored = Data()
+    private var linked: LinkedWorkspace? { try? JSONDecoder().decode(LinkedWorkspace.self, from: stored) }
+    var body: some View {
+        let directory = linked?.scope.archive(under: deviceArchive.directory) ?? deviceArchive
+        Dashboard(account: linked) { account in
+            if let account { stored = try JSONEncoder().encode(account) }
+            else { stored = Data() }
+        }.environment(\.inspectionArchive, directory).id(directory.directory)
+    }
+}
+
+private struct WebLogin: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> WKWebView {
+        let web = WKWebView()
+        web.navigationDelegate = context.coordinator
+        web.load(URLRequest(url: WorkspaceAPI.site.appendingPathComponent("sign-in")))
+        return web
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let url = navigationAction.request.url
+            decisionHandler(url?.scheme == "https" && url?.host == WorkspaceAPI.site.host ? .allow : .cancel)
+        }
+    }
+}
+
+@MainActor
+final class SyncProgress: ObservableObject {
+    @Published var running = false
+    @Published var problems: [UUID:String] = [:]
+    @Published var message = ""
+    @Published var trigger = 0
+    @Published var choices: [SessionChoice] = []
+    @Published var blocked = false
+    private let monitor = NWPathMonitor()
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            if path.status == .satisfied { Task { @MainActor in self?.trigger += 1 } }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.profixiq.cred.network"))
+    }
+    deinit { monitor.cancel() }
+
+    func retry() { problems = [:]; blocked = false; trigger += 1 }
+
+    func sync(account: LinkedWorkspace, archive: Archive, jobs: Binding<[Inspection]>,
+              canApply: () -> Bool, importing: UUID? = nil) async -> Bool {
+        guard !running, !blocked else { return false }
+        running = true
+        defer { running = false }
+        let api = WorkspaceAPI(account)
+        do {
+            message = "Checking workspace…"
+            if let importing {
+                let remote = try await api.read(importing)
+                var seed = Inspection(id: remote.id, asset: remote.title, customer: remote.customer,
+                    inspector: "", date: Date(timeIntervalSince1970: Double(remote.date)/1000))
+                seed.business = try archive.loadPreferences(defaultInspector: "").business
+                let next = try await api.reconcile(seed, archive: archive, importing: remote)
+                try Task.checkCancellation()
+                guard canApply() else { return false }
+                try archive.applyVerified(next, replacing: nil, jobs: &jobs.wrappedValue)
+                message = "Downloaded for offline use"
+                return true
+            }
+            choices = try await api.list()
+            let queue = jobs.wrappedValue.sorted { $0.needsSync && !$1.needsSync }
+            for job in queue {
+                try Task.checkCancellation()
+                guard canApply() else { return false }
+                guard problems[job.id] == nil else { continue }
+                do {
+                    if try archive.recover(job.id) != nil {
+                        problems[job.id] = "Resume the unsaved item before syncing."
+                        continue
+                    }
+                    message = "Syncing " + job.asset
+                    let next = try await api.reconcile(job, archive: archive)
+                    try Task.checkCancellation()
+                    guard canApply() else { return false }
+                    if next != job { try archive.applyVerified(next, replacing: job, jobs: &jobs.wrappedValue) }
+                } catch SyncFailure.temporary { throw SyncFailure.temporary }
+                catch SyncFailure.access { throw SyncFailure.access }
+                catch is URLError { throw SyncFailure.temporary }
+                catch is CancellationError { throw CancellationError() }
+                catch { problems[job.id] = error.localizedDescription }
+            }
+            message = problems.isEmpty ? "Evidence synced" : "Check \(problems.count) inspection(s)"
+            return true
+        } catch {
+            if Task.isCancelled { return false }
+            if error is URLError || (error as? SyncFailure) == .temporary {
+                message = SyncFailure.temporary.localizedDescription
+            } else {
+                message = error.localizedDescription
+                blocked = importing == nil
+            }
+            return false
+        }
+    }
+}
+
+struct SyncPanel: View {
+    let account: LinkedWorkspace?
+    let connect: (LinkedWorkspace?) throws -> Void
+    @ObservedObject var sync: SyncProgress
+    @Binding var jobs: [Inspection]
+    @Environment(\.inspectionArchive) private var archive
+    @Environment(\.dismiss) private var dismiss
+    @State private var login = false
+    @State private var candidate: LinkedWorkspace?
+    @State private var errorText = ""
+    @State private var pending = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let account {
+                    Section(account.name) {
+                        Text(sync.message)
+                        Text("Saved evidence uploads while the app is open. Return to the dashboard for web changes. Web approval stays separate. Signatures and local PDFs stay on this device.")
+                            .font(.footnote)
+                        Button("Sync now") { sync.retry() }
+                        Button("Renew sign-in") { login = true }
+                    }
+                    ForEach(jobs) { job in
+                        if let error = sync.problems[job.id] {
+                            Section(job.asset) { Text(error) }
+                        }
+                    }
+                    Section("Web drafts available offline after download") {
+                        ForEach(sync.choices.filter { choice in !jobs.contains { $0.id == choice.id } }) { choice in
+                            Button {
+                                Task {
+                                    _ = await sync.sync(account: account, archive: archive, jobs: $jobs,
+                                                        canApply: { true }, importing: choice.id)
+                                }
+                            } label: { Label(choice.title, systemImage: "arrow.down.circle") }
+                            .disabled(sync.blocked)
+                        }
+                    }
+                    Section {
+                        Button("Disconnect workspace", role: .destructive) {
+                            pending = true
+                            Task {
+                                let store = WKWebsiteDataStore.default()
+                                await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+                                try? connect(nil)
+                                pending = false
+                            }
+                        }
+                        Text("This hides the local workspace and pauses uploads. Sign back in with the same account to recover pending changes.")
+                    }
+                } else if let candidate {
+                    Section(candidate.name) {
+                        Text("New inspections in this workspace will sync to CRED. Existing device-only inspections stay separate.")
+                        Button("Connect workspace") {
+                            do { try connect(candidate) } catch { errorText = error.localizedDescription }
+                        }
+                    }
+                } else {
+                    Text("Sign in to sync new inspections and download web drafts. Existing local inspections will stay on this device.")
+                    Button("Sign in to CRED") { login = true }
+                }
+            }.disabled(sync.running || pending)
+                .navigationTitle("Workspace sync").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() }.disabled(pending || sync.running) }
+                .interactiveDismissDisabled(pending || sync.running)
+                .sheet(isPresented: $login) {
+                    NavigationStack {
+                        WebLogin().navigationTitle("CRED").navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { login = false } }
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Continue") {
+                                        Task {
+                                            pending = true
+                                            defer { pending = false }
+                                            do {
+                                                let user = try await WorkspaceAPI(nil).identity()
+                                                if let account {
+                                                    guard account.scope == user.scope else { throw SyncFailure.access }
+                                                    sync.retry()
+                                                } else { candidate = user }
+                                            } catch { errorText = error.localizedDescription }
+                                            login = false
+                                        }
+                                    }.disabled(pending)
+                                }
+                            }
+                    }
+                }.settingsError($errorText)
+        }
+    }
+}

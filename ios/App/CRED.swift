@@ -4,17 +4,20 @@ import VisionKit
 import PhotosUI
 import AVFoundation
 
-let archive = Archive(directory: URL.applicationSupportDirectory.appendingPathComponent("CRED"))
+let deviceArchive = Archive(directory: URL.applicationSupportDirectory.appendingPathComponent("CRED"))
 
 @main
 struct CREDApp: App {
-    var body: some Scene { WindowGroup { Dashboard() } }
+    var body: some Scene { WindowGroup { WorkspaceRoot() } }
 }
 
 struct Workspace: View {
+    @Environment(\.inspectionArchive) private var archive
     @Binding var jobs: [Inspection]
     let index: Int
     let preferences: Preferences
+    let account: LinkedWorkspace?
+    @State private var syncMessage = ""
     @State private var handsScreen = false
     @State private var discardSpoken = false
     @State private var restartVoice = false
@@ -223,7 +226,7 @@ struct Workspace: View {
                 Button { open(.edit, item) } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 14) {
-                            if let first = item.photoIDs.first, let image = photoPreview(item.displayed(first), size: 180) {
+                            if let first = item.photoIDs.first, let image = photoPreview(archive, item.displayed(first), size: 180) {
                                 Image(uiImage: image).resizable().scaledToFill()
                                     .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
                             } else {
@@ -264,11 +267,13 @@ struct Workspace: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(job.asset).font(.title.bold()).accessibilityAddTraits(.isHeader)
                     if checked && !waitingForUnlock && failure.isEmpty {
-                        Label("Saved on device", systemImage: "checkmark.circle.fill")
+                        Label(account == nil ? "Saved on device" : (job.needsSync ? "Saved on device · Pending sync" : "Evidence synced"),
+                              systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color(red: 0, green: 0.52, blue: 0.30)).font(.subheadline.weight(.medium))
                     }
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+                if account != nil && !syncMessage.isEmpty { Text(syncMessage).font(.footnote).foregroundStyle(Color.credMuted) }
                 captureControls
                 if let checklist = job.checklist {
                     VStack(alignment: .leading, spacing: 10) {
@@ -352,6 +357,7 @@ struct Workspace: View {
         .confirmationDialog("Discard this unsaved item?", isPresented: $discardSpoken, titleVisibility: .visible) {
             Button("Discard item", role: .destructive) { _ = handle(.cancel) }
         }
+        .task(id: pendingSync) { await syncSavedEvidence() }
         .onDisappear { command.stop() }
         .fullScreenCover(isPresented: $snap, onDismiss: {
             if phase == .active && restartVoice && handsScreen {
@@ -393,11 +399,48 @@ struct Workspace: View {
         }
     }
 
+    // Upload saved evidence in the foreground. Pulling changed web rows is
+    // deferred to the dashboard so a remote update never replaces an open editor.
+    private var pendingSync: [WebItem]? {
+        guard account != nil, checked, phase == .active, editing == nil, recovered == nil,
+              spokenItem == nil, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
+        return job.webItems
+    }
+
+    private func syncSavedEvidence() async {
+        guard let account, pendingSync != nil else { return }
+        var wait = 2
+        let original = job
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, original == job, pendingSync != nil else { return }
+                let verified = try await WorkspaceAPI(account).reconcile(original, archive: archive)
+                try Task.checkCancellation()
+                guard verified.findings == original.findings, original == job, pendingSync != nil else {
+                    syncMessage = "Return to the dashboard to check web changes."
+                    return
+                }
+                try archive.applyVerified(verified, replacing: original, jobs: &jobs)
+                syncMessage = ""
+                return
+            } catch {
+                if Task.isCancelled { return }
+                guard error is URLError || (error as? SyncFailure) == .temporary else {
+                    syncMessage = error.localizedDescription
+                    return
+                }
+                syncMessage = SyncFailure.temporary.localizedDescription
+                wait = min(120, wait * 2)
+            }
+        }
+    }
+
     private func openApprovedPDF(fromDashboard: Bool = false) {
         do {
             command.stop()
             try archive.checkFiles(job)
-            let file = try Report.export(job)
+            let file = try Report.export(job, archive: archive)
             if let pdf { try? FileManager.default.removeItem(at: pdf) }
             pdf = file
             openedFromDashboard = fromDashboard
@@ -408,7 +451,7 @@ struct Workspace: View {
 
     private func approve(_ next: Inspection) throws {
         try archive.checkFiles(next)
-        let output = try Report.export(next)
+        let output = try Report.export(next, archive: archive)
         do { try commit(next) } catch {
             try? FileManager.default.removeItem(at: output)
             throw error
@@ -420,6 +463,7 @@ struct Workspace: View {
 }
 
 struct Editor: View {
+    @Environment(\.inspectionArchive) private var archive
     @State var item: Finding
     let save: (Finding) throws -> Void
     let jobID: UUID

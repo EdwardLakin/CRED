@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HandsFreeCapture: View {
+    @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let draft: Finding?
     @ObservedObject var voice: Voice
@@ -21,7 +22,7 @@ struct HandsFreeCapture: View {
     private var preview: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(draft?.name ?? draft?.step?.rawValue ?? "New item").font(.title3.bold())
-            if let draft, let id = draft.photoIDs.first, let image = photoPreview(draft.displayed(id), size: 900) {
+            if let draft, let id = draft.photoIDs.first, let image = photoPreview(archive, draft.displayed(id), size: 900) {
                 Button(action: edit) {
                     Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 245)
                         .background(Color.black.opacity(0.05)).clipShape(RoundedRectangle(cornerRadius: 10))

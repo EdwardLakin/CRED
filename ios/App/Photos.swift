@@ -3,7 +3,7 @@ import UIKit
 import PencilKit
 import ImageIO
 
-func photoPreview(_ id: UUID, size: Int) -> UIImage? {
+func photoPreview(_ archive: Archive, _ id: UUID, size: Int) -> UIImage? {
     guard let source = CGImageSourceCreateWithURL(archive.photo(id) as CFURL, nil),
           let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -14,6 +14,7 @@ func photoPreview(_ id: UUID, size: Int) -> UIImage? {
 }
 
 struct PhotoEditor: View {
+    @Environment(\.inspectionArchive) private var archive
     @Binding var item: Finding
     @Binding var added: [UUID]
     let camera: () -> Void
@@ -38,7 +39,7 @@ struct PhotoEditor: View {
                     ForEach(item.photoIDs, id: \.self) { key in
                         Button { selected = key } label: {
                             Group {
-                                if let thumb = photoPreview(item.displayed(key), size: 190) {
+                                if let thumb = photoPreview(archive, item.displayed(key), size: 190) {
                                     Image(uiImage: thumb).resizable().scaledToFill()
                                 } else { Text("Missing") }
                             }.frame(width: 82, height: 68).clipShape(RoundedRectangle(cornerRadius: 10))
@@ -55,7 +56,7 @@ struct PhotoEditor: View {
         VStack(spacing: 12) {
             if let id = selected.flatMap({ item.photoIDs.contains($0) ? $0 : nil }) ?? item.photoIDs.first {
                 let visible = item.displayed(id)
-                if let photo = photoPreview(visible, size: 1500) {
+                if let photo = photoPreview(archive, visible, size: 1500) {
                     Button { expanded = true } label: {
                         Color.clear.aspectRatio(1.68, contentMode: .fit)
                             .overlay(Image(uiImage: photo).resizable().scaledToFill())
@@ -107,6 +108,7 @@ struct PhotoEditor: View {
 }
 
 private struct MarkupSheet: View {
+    @Environment(\.inspectionArchive) private var archive
     let id: UUID
     let apply: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -117,7 +119,7 @@ private struct MarkupSheet: View {
 
     var body: some View {
         NavigationStack {
-            if let image = photoPreview(id, size: 3072) {
+            if let image = photoPreview(archive, id, size: 3072) {
                 VStack {
                     ZStack {
                         Image(uiImage: image).resizable()
