@@ -1,13 +1,15 @@
 import UIKit
+import PDFKit
 import CryptoKit
 
 enum Report {
     enum Failure: LocalizedError {
-        case draft, missing
+        case draft, missing, invalid
         var errorDescription: String? {
             switch self {
             case .draft: return "Review the inspection first."
-            case .missing: return "A photo cannot be read. Export stopped to prevent missing evidence."
+            case .missing: return "Check the photos, logo and signature. An image could not be read."
+            case .invalid: return "The PDF could not be verified. Return to Review and try again."
             }
         }
     }
@@ -30,6 +32,8 @@ enum Report {
                 try data.write(to: saved, options: [.atomic, .completeFileProtection])
             }
         } else { data = try render(job, draft: false, archive: archive) }
+        guard let document = PDFDocument(data: data), document.pageCount > 0,
+              document.page(at: document.pageCount - 1) != nil else { throw Failure.invalid }
         try data.write(to: output, options: [.atomic, .completeFileProtection])
         return output
     }
@@ -40,6 +44,9 @@ enum Report {
         }
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         var missing = false
+        let logo = job.business?.logo.flatMap { UIImage(data: $0) }
+        if job.business?.logo != nil && logo == nil { throw Failure.missing }
+        var renderedPages = 0
         // Measure pagination without decoding evidence, then draw the numbered pages.
         var count = 0
         func pass(measuring: Bool) -> Data {
@@ -76,9 +83,9 @@ enum Report {
                 func begin() {
                     context.beginPage()
                     number += 1
-                    if measuring { count = number }
+                    if measuring { count = number } else { renderedPages = number }
                     var left: CGFloat = 36
-                    if let bytes = job.business?.logo, let logo = UIImage(data: bytes) {
+                    if let logo {
                         draw(logo, in: CGRect(x: 36, y: 18, width: 52, height: 40))
                         left = 98
                     }
@@ -96,7 +103,7 @@ enum Report {
                     label("\(number) of \(count)", 505, 754, 71, 10, muted, right: true)
                     y = 155
                 }
-                func paragraph(_ text: String, bold: Bool = false) {
+                func paragraph(_ text: String, bold: Bool = false, continued: String? = nil) {
                     guard !text.isEmpty else { return }
                     let storage = NSTextStorage(string: text, attributes: [
                         .font: bold ? UIFont.boldSystemFont(ofSize: 16) : UIFont.systemFont(ofSize: 13),
@@ -106,7 +113,13 @@ enum Report {
                     storage.addLayoutManager(manager)
                     var end = 0
                     while end < manager.numberOfGlyphs {
-                        if y > 708 { begin() }
+                        if y > 708 {
+                            begin()
+                            if let continued {
+                                label(continued, 36, y, 540, 12, ink, bold: true)
+                                y += 24
+                            }
+                        }
                         let container = NSTextContainer(size: CGSize(width: 540, height: 734 - y))
                         container.lineFragmentPadding = 0
                         manager.addTextContainer(container)
@@ -115,7 +128,7 @@ enum Report {
                         manager.drawGlyphs(forGlyphRange: range, at: CGPoint(x: 36, y: y))
                         y += manager.usedRect(for: container).height + 12
                         end = NSMaxRange(range)
-                        if end < manager.numberOfGlyphs { begin() }
+                        if end < manager.numberOfGlyphs { y = 735 }
                     }
                 }
                 begin()
@@ -128,7 +141,8 @@ enum Report {
                 func photo(_ id: UUID, item: Finding, in rect: CGRect) {
                     guard !measuring else { return }
                     autoreleasepool {
-                        guard let image = UIImage(contentsOfFile: archive.photo(item.displayed(id)).path) else {
+                        let size = ReportLayout.pixelLimit(width: rect.width, height: rect.height, form: item.isForm == true)
+                        guard let image = photoPreview(archive, item.displayed(id), size: size) else {
                             missing = true
                             return
                         }
@@ -188,14 +202,14 @@ enum Report {
                             }
                             y += h + 12
                         }
-                        paragraph(item.note)
+                        paragraph(item.note, continued: ordinal + "   " + title + " (continued)")
                     }
                     if y < 738 { line(y) }
                 }
                 if let signature = job.signature {
                     guard let image = UIImage(data: signature.image) else { missing = true; return }
                     let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
-                    if y + 72 + nameHeight > 738 { begin() }
+                    if y + ReportLayout.approvalHeight(nameHeight: nameHeight) > 734 { begin() }
                     label("INSPECTOR APPROVAL", 36, y + 16, 320, 10, blue, bold: true)
                     draw(image, in: CGRect(x: 370, y: y + 10, width: 200, height: 64))
                     if nameHeight <= 36 {
@@ -215,6 +229,7 @@ enum Report {
         guard !missing else { throw Failure.missing }
         let data = pass(measuring: false)
         guard !missing else { throw Failure.missing }
+        guard count > 0, renderedPages == count, PDFDocument(data: data)?.pageCount == count else { throw Failure.invalid }
         return data
     }
 }

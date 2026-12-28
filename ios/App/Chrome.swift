@@ -142,3 +142,31 @@ struct DocumentScanner: UIViewControllerRepresentable {
         }
     }
 }
+
+extension Color {
+    static let credSuccess = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGreen : UIColor(red: 0, green: 0.43, blue: 0.24, alpha: 1)
+    })
+}
+
+// Preserve the horizontal layout at regular sizes and let labels wrap on larger type.
+struct AdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content() }
+    }
+}
+
+struct SaveStateLabel: View {
+    let state: SaveState
+    var body: some View {
+        Label(state.text, systemImage: state.icon)
+            .foregroundStyle(state == .attention ? Color.primary :
+                                state == .pending || state == .local ? Color.credMuted : Color.credSuccess)
+    }
+}

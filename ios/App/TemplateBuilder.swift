@@ -63,10 +63,10 @@ private struct TemplateBuilder: View {
                 ))
                 List {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Template Builder").font(.largeTitle.bold()).minimumScaleFactor(0.8).lineLimit(1)
+                        Text("Template Builder").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                         Text("Template name").font(.headline)
                         TextField("Template name", text: $value.name).reportCard()
-                        HStack {
+                        AdaptiveRow {
                             Text("Sections").font(.title2.bold())
                             Spacer()
                             Button {

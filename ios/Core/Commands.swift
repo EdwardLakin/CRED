@@ -7,6 +7,10 @@ enum VoiceIntent: Equatable {
         let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         var words = input.trimmingCharacters(in: trim)
         let key = wake.rawValue.lowercased()
+        if words.lowercased().hasPrefix("hey ") {
+            words = String(words.dropFirst(4)).trimmingCharacters(in: trim)
+            guard words.lowercased().hasPrefix(key) else { return nil }
+        }
         let startsWithWake = words.lowercased() == key ||
             (words.lowercased().hasPrefix(key) && words.dropFirst(key.count).first.map { $0.isWhitespace || $0.isPunctuation } == true)
         guard prompted || startsWithWake else { return nil }
@@ -18,7 +22,9 @@ enum VoiceIntent: Equatable {
         case "what's next", "what’s next", "next item", "what is next": return .next
         case "save item", "confirm": return .confirm
         case "cancel item", "discard item": return .cancel
-        case "take a photo", "take photo", "take a picture", "take picture", "another photo", "take another picture", "take another photo", "add photo": return .photo
+        case "take a photo", "take photo", "take a picture", "take picture", "another photo", "take another picture", "take another photo",
+             "add photo", "add a photo", "add another picture", "add another photo", "add another photo to this item",
+             "add a photo to this item", "another picture", "same item another photo": return .photo
         default:
             for prefix in ["add finding", "new item", "add note"] where lower.hasPrefix(prefix) {
                 let tail = words.dropFirst(prefix.count)
@@ -31,5 +37,16 @@ enum VoiceIntent: Equatable {
                 lower.hasPrefix("hydraulics ") || lower.hasPrefix("hydraulics,") { return .new(words) }
             return .unknown
         }
+    }
+}
+
+// Resume once, only for a user-started session and an OS-approved interruption.
+struct VoiceInterruption {
+    private var pending = false
+    mutating func begin(listening: Bool) { pending = pending || listening }
+    mutating func cancel() { pending = false }
+    mutating func end(allowed: Bool) -> Bool {
+        defer { pending = false }
+        return pending && allowed
     }
 }

@@ -31,12 +31,14 @@ struct HandsFreeCapture: View {
                                 .padding(8).background(.black.opacity(0.66), in: Capsule()).padding(8)
                         }
                 }.accessibilityLabel("Edit photos and markup")
+                Text("Say “\(voice.wake.rawValue), add another photo” to keep it with this item.")
+                    .font(.footnote).foregroundStyle(Color.credMuted)
             } else {
                 Button(action: takePhoto) {
                     Label("Take photo", systemImage: "camera").font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 128).foregroundStyle(Color.credBlue)
                         .background(Color.credBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                }
+                }.disabled(!voice.partial.isEmpty)
             }
             if let severity = draft?.severity { Text(severity.rawValue.capitalized).font(.subheadline.bold()) }
             VStack(spacing: 10) {
@@ -69,7 +71,7 @@ struct HandsFreeCapture: View {
                     if pendingUnlock { Text("Unlock to save this draft.").foregroundStyle(.orange) }
                     if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                     if !listening && !voice.status.isEmpty { Text(voice.status).font(.footnote) }
-                    HStack(spacing: 12) {
+                    AdaptiveRow {
                         Button(action: takePhoto) {
                             Label("Add photo", systemImage: "camera").frame(maxWidth: .infinity).reportCard()
                         }.disabled(!voice.partial.isEmpty)

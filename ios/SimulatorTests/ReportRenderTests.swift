@@ -1,0 +1,62 @@
+import XCTest
+import PDFKit
+import UIKit
+
+final class ReportRenderTests: XCTestCase {
+    private let archive = Archive(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+
+    override func tearDown() { try? FileManager.default.removeItem(at: archive.directory) }
+
+    private func fixture(_ size: CGSize, marked: Bool = false) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            if marked {
+                UIColor.red.setStroke()
+                ctx.cgContext.setLineWidth(8)
+                ctx.cgContext.strokeEllipse(in: CGRect(x: 10, y: 10, width: 40, height: 40))
+            }
+        }
+    }
+
+    func testSignedMultiPageReportAndReopen() throws {
+        try archive.write([])
+        var job = Inspection(asset: "Unit 305", customer: "Test", inspector: "Demo")
+        let badge = try XCTUnwrap(fixture(CGSize(width: 140, height: 60)).pngData())
+        job.business = Business(name: "Northline", logo: badge)
+        let portrait = try XCTUnwrap(fixture(CGSize(width: 640, height: 980)).jpegData(compressionQuality: 0.88))
+        let landscape = try XCTUnwrap(fixture(CGSize(width: 980, height: 640)).jpegData(compressionQuality: 0.88))
+        for count in [1, 3, 2, 52] {
+            var item = Finding(note: "Grouped note number \(count)", name: "Item \(count)")
+            for i in 0..<count {
+                let id = UUID()
+                try (i.isMultiple(of: 2) ? portrait : landscape).write(to: archive.photo(id))
+                item.photoIDs.append(id)
+            }
+            if count == 3 {
+                let copy = UUID()
+                let mark = try XCTUnwrap(fixture(CGSize(width: 640, height: 980), marked: true).jpegData(compressionQuality: 0.9))
+                try mark.write(to: archive.photo(copy))
+                item.mark(item.photoIDs[0], copy: copy)
+            }
+            if count == 52 { item.note += String(repeating: " Long observation.", count: 500) + " ENDNOTE" }
+            job.save(item)
+        }
+        let signed = try XCTUnwrap(job.approvedCopy(inspector: "Demo", ink: badge, confirmed: true))
+        let first = try Report.export(signed, archive: archive, signing: true)
+        defer { try? FileManager.default.removeItem(at: first) }
+        let pdf = try XCTUnwrap(PDFDocument(url: first))
+        XCTAssertGreaterThan(pdf.pageCount, 10)
+        let pages = try (0..<pdf.pageCount).map { try XCTUnwrap(pdf.page(at: $0)?.string) }
+        XCTAssertTrue(pages.allSatisfy { $0.contains("Northline") })
+        XCTAssertTrue(pages.joined().contains("ENDNOTE"))
+        XCTAssertTrue(pages.last?.contains("INSPECTOR APPROVAL") == true)
+        let second = try Report.export(signed, archive: archive)
+        defer { try? FileManager.default.removeItem(at: second) }
+        XCTAssertEqual(try Data(contentsOf: first), try Data(contentsOf: second))
+        try FileManager.default.removeItem(at: archive.photo(signed.findings[1].displayed(signed.findings[1].photoIDs[0])))
+        XCTAssertThrowsError(try Report.render(signed, draft: false, archive: archive))
+    }
+}

@@ -12,6 +12,15 @@ enum ReportLayout: Equatable {
         }
     }
 
+    // Keep the inspector, ink and timestamp together above the footer.
+    static func approvalHeight(nameHeight: CGFloat) -> CGFloat {
+        nameHeight <= 36 ? max(82, 60 + nameHeight) : 110 + nameHeight
+    }
+
+    static func pixelLimit(width: CGFloat, height: CGFloat, form: Bool) -> Int {
+        form ? 2400 : max(900, Int(ceil(max(width, height) * 3)))
+    }
+
     func height(noteHeight: CGFloat) -> CGFloat {
         switch self {
         case .single: return 166

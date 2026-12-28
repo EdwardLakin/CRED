@@ -1,31 +1,70 @@
 #!/bin/bash
-# Run only after the unsigned build succeeds, in the same trusted workspace.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${CRED_TEAM_ID:?missing Apple team}" "${CRED_BUNDLE_ID:?missing CRED identifier}"
-: "${CRED_KEY_ID:?missing key ID}" "${CRED_ISSUER_ID:?missing issuer}" "${CRED_P8_BASE64:?missing signing key}"
-[[ "$CRED_BUNDLE_ID" =~ ^com\.profixiq\.cred(\.preview)?$ ]] || exit 2
-[[ "$CRED_TEAM_ID" =~ ^[A-Z0-9]{10}$ && "$CRED_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || exit 2
 umask 077
+missing=0
+for name in CRED_CERT CRED_CERT_PASSWORD CRED_PROFILE CRED_KEY_ID CRED_ISSUER_ID CRED_KEY; do
+  if [[ -z "${!name:-}" ]]; then echo "::error::Missing signing input $name"; missing=1; fi
+done
+[[ $missing == 0 ]] || exit 1
+[[ "$CRED_KEY_ID" =~ ^[A-Z0-9]{10}$ && "$CRED_ISSUER_ID" =~ ^[0-9A-Fa-f-]{36}$ ]] || { echo "::error::Check API key ID and issuer ID"; exit 1; }
 folder=$(mktemp -d)
-trap 'rm -rf "$folder"' EXIT
+chain="$folder/cred.keychain-db"
+installed=""
+cleanup() {
+  if [[ -n "$installed" ]]; then rm -f "$installed"; fi
+  security delete-keychain "$chain" >/dev/null 2>&1 || true
+  rm -rf "$folder"
+}
+trap cleanup EXIT
 key="$folder/AuthKey_$CRED_KEY_ID.p8"
-printf '%s' "$CRED_P8_BASE64" | base64 -D > "$key"
-unset CRED_P8_BASE64
-auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$CRED_KEY_ID" -authenticationKeyIssuerID "$CRED_ISSUER_ID")
-build=$(date -u +%s)
+if [[ "$CRED_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
+  printf '%s\n' "$CRED_KEY" > "$key"
+else
+  printf '%s' "$CRED_KEY" | base64 -D > "$key"
+fi
+openssl pkey -in "$key" -noout || { echo "::error::Invalid API key file"; exit 1; }
+printf '%s' "$CRED_CERT" | base64 -D > "$folder/cert.p12"
+printf '%s' "$CRED_PROFILE" | base64 -D > "$folder/cred.mobileprovision"
+unset CRED_CERT CRED_PROFILE CRED_KEY
+security cms -D -i "$folder/cred.mobileprovision" > "$folder/profile.plist"
+profile() { /usr/libexec/PlistBuddy -c "Print :$1" "$folder/profile.plist"; }
+bundle=com.profixiq.cred
+team=$(profile TeamIdentifier:0)
+uuid=$(profile UUID)
+[[ "$uuid" =~ ^[A-Fa-f0-9-]{36}$ && "$(profile Entitlements:application-identifier)" == *."$bundle" && "$(profile Entitlements:get-task-allow)" == false ]] || { echo "::error::Expected an App Store profile for CRED"; exit 1; }
+profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+mkdir -p "$profiles"
+if [[ ! -e "$profiles/$uuid.mobileprovision" ]]; then
+  installed="$profiles/$uuid.mobileprovision"
+  cp "$folder/cred.mobileprovision" "$installed"
+fi
+pass=$(openssl rand -hex 24)
+security create-keychain -p "$pass" "$chain"
+security set-keychain-settings -lut 2700 "$chain"
+security unlock-keychain -p "$pass" "$chain"
+security import "$folder/cert.p12" -k "$chain" -P "$CRED_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+unset CRED_CERT_PASSWORD
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" >/dev/null
+security list-keychains -d user -s "$chain" "$HOME/Library/Keychains/login.keychain-db"
+build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 echo "CRED internal build $build"
 xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$folder/CRED.xcarchive" \
-  "${auth[@]}" CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$CRED_TEAM_ID" \
-  PRODUCT_BUNDLE_IDENTIFIER="$CRED_BUNDLE_ID" CURRENT_PROJECT_VERSION="$build" archive
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" DEVELOPMENT_TEAM="$team" \
+  PROVISIONING_PROFILE_SPECIFIER="$uuid" PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$build" archive
 plist="$folder/ExportOptions.plist"
 plutil -create xml1 "$plist"
-plutil -insert teamID -string "$CRED_TEAM_ID" "$plist"
+plutil -insert teamID -string "$team" "$plist"
 plutil -insert method -string app-store-connect "$plist"
 plutil -insert destination -string upload "$plist"
-plutil -insert signingStyle -string automatic "$plist"
+plutil -insert signingStyle -string manual "$plist"
+plutil -insert signingCertificate -string "Apple Distribution" "$plist"
+plutil -insert provisioningProfiles -json "{\"$bundle\":\"$uuid\"}" "$plist"
 plutil -insert testFlightInternalTestingOnly -bool YES "$plist"
 plutil -insert manageAppVersionAndBuildNumber -bool NO "$plist"
 xcodebuild -exportArchive -archivePath "$folder/CRED.xcarchive" \
-  -exportPath "$folder/out" -exportOptionsPlist "$plist" "${auth[@]}"
+  -exportPath "$folder/out" -exportOptionsPlist "$plist" \
+  -authenticationKeyPath "$key" -authenticationKeyID "$CRED_KEY_ID" -authenticationKeyIssuerID "$CRED_ISSUER_ID"
+echo "CRED $build uploaded to Apple"
+node Release/status.mjs "$key" "$bundle" "$build" || echo "::warning::Upload finished. Verify processing in App Store Connect."

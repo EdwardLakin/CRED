@@ -26,7 +26,7 @@ struct ApproveScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     ReportHeading(stage: .approve, job: job)
-                    HStack {
+                    AdaptiveRow {
                         Image(systemName: "doc.text").foregroundStyle(Color.credBlue).font(.title2)
                         Divider()
                         Text(job.itemSummary).font(.subheadline)
@@ -55,7 +55,7 @@ struct ApproveScreen: View {
                         }.reportCard()
                     }
                     VStack(spacing: 8) {
-                        HStack {
+                        AdaptiveRow {
                             Text("Signature").font(.title3.bold())
                             Spacer()
                             if let savedSignature, let drawing = try? PKDrawing(data: savedSignature) {
@@ -67,7 +67,7 @@ struct ApproveScreen: View {
                         if archive.directory != deviceArchive.directory {
                             Text("Approval syncs this signature and signed PDF to your workspace. Your reusable signature stays on this device.").font(.footnote)
                         }
-                        SignatureCanvas(pad: pad).frame(height: 166)
+                        SignatureCanvas(pad: pad, changed: { confirmed = false }).frame(height: 166)
                             .overlay(alignment: .bottom) {
                                 Divider().padding(.horizontal, 16).padding(.bottom, 22).allowsHitTesting(false)
                             }.clipShape(RoundedRectangle(cornerRadius: 12)).outlined()
@@ -110,7 +110,15 @@ struct ApproveScreen: View {
 
 struct SignatureCanvas: UIViewRepresentable {
     let pad: PKCanvasView
+    var changed: () -> Void = {}
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let changed: () -> Void
+        init(_ changed: @escaping () -> Void) { self.changed = changed }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { changed() }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(changed) }
     func makeUIView(context: Context) -> PKCanvasView {
+        pad.delegate = context.coordinator
         pad.overrideUserInterfaceStyle = .light
         pad.drawingPolicy = .anyInput
         pad.tool = PKInkingTool(.pen, color: .black, width: 3)

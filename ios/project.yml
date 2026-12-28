@@ -26,7 +26,22 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 1
+  CREDReportTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Core, SimulatorTests, App/Report.swift, App/EvidenceImage.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.profixiq.cred.reporttests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
 schemes:
+  CREDReportTests:
+    build:
+      targets:
+        CREDReportTests: [test]
+    test:
+      targets: [CREDReportTests]
   CRED:
     build:
       targets:

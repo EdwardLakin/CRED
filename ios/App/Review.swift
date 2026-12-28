@@ -17,7 +17,7 @@ struct ReportHeading: View {
             if stage == .review { Text(job.itemSummary).font(.subheadline) }
             if stage == .export {
                 Label("Approved", systemImage: "checkmark.circle.fill").font(.headline)
-                    .foregroundStyle(Color(red: 0, green: 0.5, blue: 0.18))
+                    .foregroundStyle(Color.credSuccess)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -56,7 +56,7 @@ struct ReviewScreen: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 0, trailing: 20))
             ForEach(job.findings) { item in
                 Button { edit(item) } label: {
-                    HStack(spacing: 12) {
+                    AdaptiveRow {
                         if let id = item.photoIDs.first, let photo = photoPreview(archive, item.displayed(id), size: 260) {
                             Image(uiImage: photo).resizable().scaledToFill()
                                 .frame(width: 84, height: 76).clipShape(RoundedRectangle(cornerRadius: 8))

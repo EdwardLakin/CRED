@@ -95,7 +95,8 @@ struct Dashboard: View {
                         if ready {
                             Button { panel = true } label: {
                                 HStack {
-                                    Image(systemName: account == nil ? "iphone" : "icloud")
+                                    if sync.running { ProgressView().controlSize(.small) }
+                                    else { Image(systemName: account == nil ? "iphone" : "icloud") }
                                     Text(account == nil ? "Saved on this device" : (sync.message.isEmpty ? "Saved locally" : sync.message))
                                         .lineLimit(2)
                                     Spacer()
@@ -196,7 +197,7 @@ struct Dashboard: View {
             }
             ForEach(matches) { job in
                 Button { path.append(.workspace(job.id)) } label: {
-                    InspectionCard(job: job, state: account == nil ? nil : (sync.problems[job.id] != nil ? "Check sync" : job.needsSync ? "Pending" : "Synced"))
+                    InspectionCard(job: job, state: account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil))
                 }
             }
         }
@@ -206,7 +207,7 @@ struct Dashboard: View {
 private struct InspectionCard: View {
     @Environment(\.inspectionArchive) private var archive
     let job: Inspection
-    let state: String?
+    let state: SaveState?
     private var date: String {
         if Calendar.current.isDateInToday(job.date) { return "Today" }
         if Calendar.current.isDateInYesterday(job.date) { return "Yesterday" }
@@ -217,7 +218,7 @@ private struct InspectionCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveRow {
             Group {
                 if let id = job.coverID, let thumb = photoPreview(archive, id, size: 320) {
                     Image(uiImage: thumb).resizable().scaledToFill()
@@ -232,8 +233,8 @@ private struct InspectionCard: View {
                 Text(job.asset).font(.headline).lineLimit(2)
                 Text("\(date) · \(job.findings.count) \(job.findings.count == 1 ? "item" : "items")")
                     .font(.subheadline).foregroundStyle(Color.credMuted)
-                if let state { Text(state).font(.caption).foregroundStyle(Color.credMuted) }
-                let color = job.isApproved ? Color(red: 0, green: 0.45, blue: 0.14) : Color.credBlue
+                if let state { SaveStateLabel(state: state).font(.caption) }
+                let color = job.isApproved ? Color.credSuccess : Color.credBlue
                 HStack(spacing: 4) {
                     if job.isApproved { Image(systemName: "checkmark.circle.fill") }
                     Text(job.isApproved ? "Approved" : "Draft")

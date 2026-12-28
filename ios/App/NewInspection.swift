@@ -32,6 +32,7 @@ struct TemplateIcon: View {
 }
 
 struct NewInspectionScreen: View {
+    @Environment(\.inspectionArchive) private var archive
     let templates: [Checklist]
     let start: (Inspection) throws -> Void
     @Environment(\.dismiss) private var dismiss
@@ -55,7 +56,7 @@ struct NewInspectionScreen: View {
                     Text("New inspection").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Template").font(.title2.bold())
-                        HStack(spacing: 12) {
+                        AdaptiveRow {
                             templateCard(.general, title: "General")
                             templateCard(.forklift, title: "Forklift")
                         }
@@ -108,7 +109,7 @@ struct NewInspectionScreen: View {
                             }.accessibilityLabel("Edit inspector")
                         }.reportCard()
                     }
-                    Label("Saved on this device", systemImage: "lock")
+                    Label(archive.directory == deviceArchive.directory ? "Saved on this device" : "Saved locally and synced when online", systemImage: "lock")
                         .font(.subheadline).foregroundStyle(Color.credMuted)
                 }.frame(maxWidth: 620, alignment: .leading).padding(16)
             }.scrollDismissesKeyboard(.interactively)

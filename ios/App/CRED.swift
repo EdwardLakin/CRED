@@ -21,6 +21,7 @@ struct Workspace: View {
     @State private var handsScreen = false
     @State private var discardSpoken = false
     @State private var restartVoice = false
+    @State private var interruption = VoiceInterruption()
     var job: Inspection { jobs[index] }
     @State private var editing: Finding?
     @StateObject private var command = Voice()
@@ -72,9 +73,13 @@ struct Workspace: View {
                 var next = job
                 next.save(draft)
                 try commit(next)
-                try archive.clearDraft(job.id)
                 waitingForUnlock = false
                 spokenItem = nil
+                do { try archive.clearDraft(job.id) }
+                catch {
+                    failure = "Item saved. Reopen the inspection to clear its draft."
+                    return failure
+                }
                 failure = ""
                 return "Item saved."
             case .named(let name):
@@ -93,6 +98,7 @@ struct Workspace: View {
                     failure = "Open the app on a device with a camera."
                     return failure
                 }
+                interruption.cancel()
                 restartVoice = command.handsFree
                 command.stop()
                 requestingCamera = true
@@ -136,6 +142,7 @@ struct Workspace: View {
     func commit(_ next: Inspection) throws {
         var copy = jobs
         copy[index] = next
+        try archive.checkFiles(next)
         try archive.write(copy)
         jobs = copy
         if let pdf { try? FileManager.default.removeItem(at: pdf) }
@@ -153,6 +160,7 @@ struct Workspace: View {
     }
 
     private func startVoice() {
+        interruption.cancel()
         failure = ""
         handsScreen = true
         command.wake = preferences.wake
@@ -160,6 +168,7 @@ struct Workspace: View {
     }
 
     private func leaveVoice() {
+        interruption.cancel()
         command.stop()
         handsScreen = false
         restartVoice = false
@@ -191,7 +200,7 @@ struct Workspace: View {
                 Text(pending.note)
                 if waitingForUnlock { Text("Draft only in memory. Unlock and save.").foregroundStyle(.orange) }
                 Text(pending.countLabel + " · " + (pending.severity?.rawValue ?? "Unrated"))
-                HStack {
+                AdaptiveRow {
                     Button("Edit item") { command.stop(); open(.edit, pending) }
                     Button("Save item") { _ = handle(.confirm) }
                     Button("Discard", role: .destructive) { discardSpoken = true }
@@ -204,7 +213,7 @@ struct Workspace: View {
                         .frame(maxWidth: .infinity, minHeight: 62)
                         .background(Color(red: 0.045, green: 0.105, blue: 0.19), in: RoundedRectangle(cornerRadius: 15))
                 }
-                HStack(spacing: 10) {
+                AdaptiveRow(spacing: 10) {
                     CaptureTile(title: "Photos", symbol: "photo") { open(.library) }
                     CaptureTile(title: "Scan form", symbol: "doc.text") { open(.scan, Finding(isForm: true)) }
                     CaptureTile(title: "Add note", symbol: "note.text") { open(.note) }
@@ -267,9 +276,9 @@ struct Workspace: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(job.asset).font(.title.bold()).accessibilityAddTraits(.isHeader)
                     if checked && !waitingForUnlock && failure.isEmpty {
-                        Label(account == nil ? "Saved on device" : (job.needsSync ? "Saved on device · Pending sync" : (job.signature?.copyID != nil ? "Signed PDF synced" : "Evidence synced")),
-                              systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Color(red: 0, green: 0.52, blue: 0.30)).font(.subheadline.weight(.medium))
+                        SaveStateLabel(state: SaveState(job: job, connected: account != nil,
+                                                        problem: !syncMessage.isEmpty))
+                            .font(.subheadline.weight(.medium))
                     }
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
@@ -341,7 +350,7 @@ struct Workspace: View {
             case .approve:
                 ApproveScreen(job: job, savedSignature: preferences.signature, finish: approve)
             case .export:
-                if let pdf { ExportScreen(job: job, file: pdf) }
+                if let pdf { ExportScreen(job: job, file: pdf, syncMessage: syncMessage) }
             }
             if screen != .approve && !handsScreen { footer.bottomBar().disabled(!checked) }
         }
@@ -358,7 +367,13 @@ struct Workspace: View {
             Button("Discard item", role: .destructive) { _ = handle(.cancel) }
         }
         .task(id: pendingSync) { await syncSavedEvidence() }
-        .onDisappear { command.stop() }
+        .onDisappear { interruption.cancel(); command.stop() }
+        .onChange(of: screen) { old, new in
+            if old == .export && new != .export, let file = pdf {
+                try? FileManager.default.removeItem(at: file)
+                pdf = nil
+            }
+        }
         .fullScreenCover(isPresented: $snap, onDismiss: {
             if phase == .active && restartVoice && handsScreen {
                 command.listen(handle, reply: failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo.")
@@ -374,13 +389,31 @@ struct Workspace: View {
                 do { try stage(draft) } catch { failure = error.localizedDescription }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
-            if command.handsFree { command.stop("Voice interrupted. Tap Start voice to resume.") }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+            guard handsScreen, let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began {
+                interruption.begin(listening: command.handsFree)
+                if command.handsFree { command.stop("Voice paused. Repeat the last unfinished command after the call.") }
+            } else if type == .ended {
+                let options = AVAudioSession.InterruptionOptions(rawValue:
+                    event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if interruption.end(allowed: options.contains(.shouldResume)), !snap, !requestingCamera {
+                    command.listen(handle, reply: "Voice resumed. Repeat any unfinished command.")
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
+            guard handsScreen, let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            interruption.cancel()
+            restartVoice = false
+            command.stop("Audio device disconnected. Tap Resume when ready.")
         }
         .task {
             guard !checked else { return }
             do {
-                recovered = try archive.recover(job.id)
+                recovered = try archive.pendingDraft(for: job)
                 checked = true
                 if recovered == nil && job.isApproved { openApprovedPDF(fromDashboard: true) }
             }
@@ -411,6 +444,7 @@ struct Workspace: View {
         guard let account, pendingSync != nil else { return }
         var wait = 2
         let original = job
+        syncMessage = ""
         while !Task.isCancelled {
             do {
                 try await Task.sleep(for: .seconds(wait))
@@ -454,6 +488,7 @@ struct Workspace: View {
         let output = try Report.export(next, archive: archive, signing: true)
         do { try commit(next) } catch {
             try? FileManager.default.removeItem(at: output)
+            if let id = next.signature?.copyID { try? FileManager.default.removeItem(at: archive.signedPDF(id)) }
             throw error
         }
         pdf = output
@@ -490,13 +525,18 @@ struct Editor: View {
     @State private var restored = false
     @State private var added: [UUID] = []
 
+    @State private var closing = false
+
     func checkpoint() {
+        guard !closing else { return }
         do { try archive.checkpoint(Recovery(inspectionID: jobID, item: item, pendingSpeech: voice.partial)) }
         catch { failure = "Draft could not be saved. " + error.localizedDescription }
     }
 
     func finishEditor() throws {
-        try archive.clearDraft(jobID)
+        closing = true
+        do { try archive.clearDraft(jobID) }
+        catch { closing = false; throw error }
         cleared()
         dismiss()
     }
@@ -512,6 +552,8 @@ struct Editor: View {
             added.append(id)
             item.photoIDs.append(id)
             failure = ""
+            // The picker or scanner may deliver many images in a single UI update.
+            checkpoint()
         } catch { failure = error.localizedDescription }
     }
 
@@ -641,7 +683,12 @@ struct Editor: View {
             header
             content
             Button {
-                do { try save(item); try finishEditor() }
+                do {
+                    try save(item)
+                    // Once committed, cancellation must never unlink saved evidence.
+                    added.removeAll()
+                    try finishEditor()
+                }
                 catch { failure = error.localizedDescription }
             } label: { ActionFace(label: "Save item", icon: "checkmark") }
                 .disabled(blocked).opacity(blocked ? 0.45 : 1).bottomBar()
@@ -688,7 +735,7 @@ struct Editor: View {
                 let before = item.photoIDs.count
                 for choice in value {
                     if let data = try? await choice.loadTransferable(type: Data.self) {
-                        autoreleasepool { attach(UIImage(data: data)) }
+                        autoreleasepool { attach(importImage(data, form: item.isForm == true)) }
                     }
                 }
                 let failed = value.count - (item.photoIDs.count - before)
@@ -700,7 +747,10 @@ struct Editor: View {
             if let image { attach(image) }
         }.ignoresSafeArea() }
         .onChange(of: phase) { _, state in
-            if state == .background { voice.stop() }
+            if state == .background {
+                if item != initialItem || !voice.partial.isEmpty { checkpoint() }
+                voice.stop()
+            }
         }
         .onDisappear { voice.stop() }
     }

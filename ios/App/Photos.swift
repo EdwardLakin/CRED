@@ -3,16 +3,6 @@ import UIKit
 import PencilKit
 import ImageIO
 
-func photoPreview(_ archive: Archive, _ id: UUID, size: Int) -> UIImage? {
-    guard let source = CGImageSourceCreateWithURL(archive.photo(id) as CFURL, nil),
-          let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: size
-          ] as CFDictionary) else { return nil }
-    return UIImage(cgImage: thumb)
-}
-
 struct PhotoEditor: View {
     @Environment(\.inspectionArchive) private var archive
     @Binding var item: Finding
@@ -71,7 +61,7 @@ struct PhotoEditor: View {
                         }
                 } else { Text("Photo missing").foregroundStyle(.red) }
                 strip(id)
-                HStack(spacing: 10) {
+                AdaptiveRow(spacing: 10) {
                     Button { choose = true } label: {
                         Label(item.isForm == true ? "Add page" : "Add photo", systemImage: "plus")
                             .frame(maxWidth: .infinity, minHeight: 46).outlined()
@@ -133,7 +123,7 @@ private struct MarkupSheet: View {
                             }
                     }.aspectRatio(image.size.width / image.size.height, contentMode: .fit)
                     Text(error).foregroundStyle(.red)
-                    HStack {
+                    AdaptiveRow {
                         Button("Red") { ink = .systemRed }
                         Button("Yellow") { ink = .systemYellow }
                         Button("Undo") { pad.undoManager?.undo() }

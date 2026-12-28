@@ -74,6 +74,7 @@ final class WorkspaceAPI {
         config.httpCookieStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 180
         session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
 
@@ -246,9 +247,18 @@ final class WorkspaceAPI {
             try pdf.write(to: archive.signedPDF(approval.id), options: [.atomic, .completeFileProtection])
         case .none:
             if let receipt = remote.approval, job.signature?.copyID == receipt.id {
-                let bytes = try Data(contentsOf: archive.signedPDF(receipt.id), options: .mappedIfSafe)
-                guard digest(bytes) == receipt.pdfHash, let ink = job.signature?.image,
-                      digest(ink) == receipt.inkHash else { throw SyncFailure.conflict }
+                guard let ink = job.signature?.image, digest(ink) == receipt.inkHash else { throw SyncFailure.conflict }
+                let url = archive.signedPDF(receipt.id)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+                    guard digest(bytes) == receipt.pdfHash else { throw SyncFailure.conflict }
+                } else {
+                    let links: ReceiptResponse = try await call(SyncRequest(op: "retrieve", session: job.id, approval: receipt))
+                    guard links.approval == receipt else { throw SyncFailure.conflict }
+                    let bytes = try await signedData(links.pdf, size: receipt.pdfSize, hash: receipt.pdfHash)
+                    guard PDFDocument(data: bytes) != nil else { throw SyncFailure.missing }
+                    try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+                }
             }
         }
         return next

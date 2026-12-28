@@ -37,7 +37,7 @@ struct CredSettings: View {
     }
 
     private func preferenceRow(_ title: String, _ icon: String, _ value: String) -> some View {
-        HStack {
+        AdaptiveRow {
             Image(systemName: icon).foregroundStyle(Color.credBlue).frame(width: 24)
             Text(title)
             Spacer()

@@ -43,19 +43,26 @@ struct ExportScreen: View {
     @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let file: URL
+    let syncMessage: String
     @State private var document: PDFDocument?
     @State private var thumbnail: UIImage?
     @State private var preview: PDFDocument?
     @State private var saving = false
+    @State private var loaded = false
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
                 ReportHeading(stage: .export, job: job)
                 if archive.directory != deviceArchive.directory, job.signature?.copyID != nil {
-                    Text(job.approvalPending ? "Signed PDF saved on device · Pending sync" : "Signed PDF synced")
+                    SaveStateLabel(state: SaveState(job: job, connected: true, problem: !syncMessage.isEmpty))
                         .font(.footnote)
+                    if !syncMessage.isEmpty { Text(syncMessage).font(.footnote).foregroundStyle(Color.credMuted) }
                 }
                 if let thumbnail {
+                    if let document {
+                        Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
+                            .font(.subheadline).foregroundStyle(Color.credMuted)
+                    }
                     Button { preview = document } label: {
                         Image(uiImage: thumbnail).resizable().scaledToFit().frame(maxHeight: 330)
                             .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
@@ -71,12 +78,15 @@ struct ExportScreen: View {
                             Image(systemName: "chevron.right")
                         }.reportCard()
                     }
+                } else if document == nil && !loaded {
+                    ProgressView("Opening PDF…")
                 } else {
                     Text("Could not open the PDF. Return to Review and try again.").foregroundStyle(.red)
                 }
             }.padding(.horizontal, 20).padding(.vertical, 12)
         }.onAppear {
             document = PDFDocument(url: file)
+            loaded = true
             thumbnail = document?.page(at: 0)?.thumbnail(of: CGSize(width: 612, height: 792), for: .mediaBox)
         }.reportPreview($preview)
             .sheet(isPresented: $saving) { SaveReport(file: file) }

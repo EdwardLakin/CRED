@@ -67,6 +67,15 @@ extension Archive {
         guard draft.inspectionID == id else { throw CocoaError(.fileReadCorruptFile) }
         return draft
     }
+    // A crash can land between the atomic inspection write and draft removal.
+    // Only an exact saved copy with no pending speech is safe to clear.
+    func pendingDraft(for inspection: Inspection) throws -> Recovery? {
+        guard let draft = try recover(inspection.id) else { return nil }
+        guard draft.pendingSpeech.isEmpty, inspection.findings.contains(draft.item) else { return draft }
+        try clearDraft(inspection.id)
+        return nil
+    }
+
     func clearDraft(_ id: UUID) throws {
         let url = recoveryURL(id)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }

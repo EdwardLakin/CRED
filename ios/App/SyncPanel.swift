@@ -100,7 +100,7 @@ final class SyncProgress: ObservableObject {
                 guard canApply() else { return false }
                 guard problems[job.id] == nil else { continue }
                 do {
-                    if try archive.recover(job.id) != nil {
+                    if try archive.pendingDraft(for: job) != nil {
                         problems[job.id] = "Resume the unsaved item before syncing."
                         continue
                     }

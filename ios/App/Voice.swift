@@ -67,10 +67,7 @@ final class Voice: ObservableObject {
                 return
             }
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
-                try session.setActive(true)
+                try setDucking(initialReply != nil)
                 active = true
                 self.recognizer = recognizer
                 if let reply = initialReply {
@@ -80,11 +77,21 @@ final class Voice: ObservableObject {
                         try? await Task.sleep(for: .milliseconds(250))
                         guard current == token else { return }
                     } while speaker.isSpeaking
+                    try setDucking(false)
                     promptedUntil = Date().addingTimeInterval(10)
                 }
                 try listenAgain()
             } catch { stop("Could not start the microphone. Try typing.") }
         }
+    }
+
+    // Only duck other playback for speech, never for the open listening window.
+    private func setDucking(_ enabled: Bool) throws {
+        var options: AVAudioSession.CategoryOptions = [.allowBluetooth, .defaultToSpeaker, .mixWithOthers]
+        if enabled { options.insert(.duckOthers) }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        try session.setActive(true)
     }
 
     private func listenAgain() throws {
@@ -100,7 +107,8 @@ final class Voice: ObservableObject {
         let buffer = SFSpeechAudioBufferRecognitionRequest()
         buffer.requiresOnDeviceRecognition = true
         buffer.shouldReportPartialResults = true
-        buffer.contextualStrings = [wake.rawValue, "Hydraulics", "Hour meter", "Add finding", "Save item"]
+        buffer.contextualStrings = [wake.rawValue, "Hydraulics", "Hour meter", "Add finding", "Save item",
+                                    "Add another photo", "New item", "Add note", "Take a picture"]
         request = buffer
         let monitor = handsFree
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] samples, _ in
@@ -126,7 +134,7 @@ final class Voice: ObservableObject {
             Task { @MainActor in
                 guard let self, self.token == current else { return }
                 if self.handsFree {
-                    if failed && !noSpeech { self.stop("Voice interrupted. Tap Start voice to resume."); return }
+                    if failed && !noSpeech { self.stop("Voice interrupted. Tap Resume and repeat the last command."); return }
                     if let words, !words.isEmpty { self.partial = words }
                     if done || noSpeech { self.process(); return }
                     self.silence?.cancel()
@@ -168,6 +176,9 @@ final class Voice: ObservableObject {
         guard handsFree else { return }
         if let reply {
             status = reply
+            engine.stop()
+            do { try setDucking(true) }
+            catch { stop("Audio route changed. Tap Resume."); return }
             speaker.speak(AVSpeechUtterance(string: reply))
         }
         Task { [weak self] in
@@ -176,8 +187,13 @@ final class Voice: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.token == current else { return }
             } while self.speaker.isSpeaking
-            if reply != nil { self.promptedUntil = Date().addingTimeInterval(10) }
-            do { try self.listenAgain() } catch { self.stop("Voice interrupted. Start voice again.") }
+            do {
+                if reply != nil {
+                    try self.setDucking(false)
+                    self.promptedUntil = Date().addingTimeInterval(10)
+                }
+                try self.listenAgain()
+            } catch { self.stop("Voice interrupted. Tap Resume.") }
         }
     }
 

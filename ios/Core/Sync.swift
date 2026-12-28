@@ -178,6 +178,10 @@ extension Archive {
         }
         var copy = job
         var baseline = remote
+        // A matching evidence row acknowledges only that row, never another
+        // inspector's signature or the revision we have not yet verified.
+        baseline.approval = job.web?.approval
+        baseline.revision = job.web?.revision
         baseline.items = known
         copy.web = baseline
         return copy
