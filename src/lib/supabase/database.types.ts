@@ -6,9 +6,31 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+export type SignedReportRow = {
+  previous_id: string | null
+  id: string
+  organization_id: string
+  session_id: string
+  created_by: string
+  revision: string
+  signer: string
+  signed_at: string
+  pdf_hash: string
+  ink_hash: string
+  pdf_size: number
+  ink_size: number
+  created_at: string
+}
+
 export interface Database {
   public: {
     Tables: {
+      ios_signed_reports: {
+        Row: SignedReportRow
+        Insert: Omit<SignedReportRow, 'created_at'>
+        Update: never
+        Relationships: []
+      }
       organizations: {
         Row: {
           id: string

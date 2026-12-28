@@ -1,0 +1,208 @@
+import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { getCurrentProfile } from '@/features/auth/server'
+import { requireActiveBillingAccess } from '@/features/billing'
+import { validateCaptureBillingAccess } from '@/features/capture/actions'
+import { revalidateReportWorkflow, invalidateReportApprovalForSessionId } from '@/features/reports/approval-state'
+import { recordUsageEvent } from '@/features/usage'
+import { createClient } from '@/lib/supabase/server'
+import type { Database } from '@/lib/supabase/database.types'
+
+import { approvalInput, evidenceRevision, receipt } from '@/features/ios/receipt'
+import { latest, signedAction } from '@/features/ios/signed'
+
+const id = z.uuid().transform(value => value.toLowerCase())
+const media = z.object({ id, size: z.int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
+const item = z.object({
+  id, name: z.string().max(250), note: z.string().max(2000),
+  severity: z.enum(['low','medium','high','critical']).nullish(),
+  form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100),
+})
+const input = z.object({
+  op: z.enum(['identity','list','open','read','upload','download','put','prepare','approve','retrieve','finals']),
+  userID: id.optional(), organizationID: id.optional(), session: id.optional(),
+  title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
+  date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
+  approval:approvalInput.optional(), baseID:id.nullish(),
+  photo: id.optional(), value: item.optional(), version: z.string().max(100).optional(),
+})
+const headers = { 'Cache-Control': 'private, no-store' }
+function reply(body: object, status = 200) { return NextResponse.json(body, { status, headers }) }
+function fail(error: string, status = 409) { return reply({ error }, status) }
+function conflict() { return fail('Web evidence changed. Both copies are retained. Review this inspection before retrying.') }
+function unavailable() { return fail('Workspace temporarily unavailable.', 503) }
+
+export async function POST(request: Request) {
+  try {
+    if (request.headers.get('x-cred-ios') !== '1' || request.headers.has('origin')) return fail('Native requests only.', 403)
+    const parsed = input.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) return fail('Unsupported data or field length. Check the inspection and try again.', 422)
+    const b = parsed.data
+    const profile = await getCurrentProfile()
+    if (!profile) return fail('Sign in to CRED again.', 401)
+    const org = profile.organization_id
+    const user = profile.user_id
+    if (profile.role === 'reviewer' || !requireActiveBillingAccess(profile).ok) return fail('Workspace access required.', 403)
+    if (b.op === 'identity') return reply({ organizationID: org, userID: user, name: profile.organization.name })
+    if (org !== b.organizationID || user !== b.userID) return fail('Workspace changed. Sign in with the linked account.', 403)
+    const db = await createClient()
+    const owned = () => db.from('documentation_sessions')
+      .select('id,title,customer_name,created_at,status,review_status,offline_client_id,workflow_template_id')
+      .eq('organization_id', org).eq('created_by', profile.id).is('deleted_at', null).is('archived_at', null)
+    if (b.op === 'finals') {
+      const {data,error} = await owned().or('review_status.eq.ready_for_delivery,status.eq.finalized')
+        .order('created_at',{ascending:false}).limit(100)
+      if (error) return unavailable()
+      return reply({sessions:data.map(s=>({id:s.id,title:s.title}))})
+    }
+    if (b.op === 'list') {
+      const { data, error } = await owned().eq('status','capturing').eq('review_status','draft')
+        .is('workflow_template_id', null).order('created_at',{ ascending:false }).limit(100)
+      if (error) return unavailable()
+      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title })) })
+    }
+    const sid = b.session
+    if (!sid) return fail('Missing session.',400)
+    const lookup = () => owned().eq('id',sid).maybeSingle()
+    let found = await lookup()
+    if (found.error) return unavailable()
+    const offlineID = 'cred-ios:' + sid
+    if (b.op === 'open' && !found.data && b.title && b.date) {
+      const { error } = await db.from('documentation_sessions').insert({
+        id:sid, title:b.title, customer_name:b.customer || null, session_type:'General Evidence Report',
+        session_metadata:{customer_client:b.customer || ''}, created_at:new Date(b.date).toISOString(),
+        offline_client_id:offlineID, status:'capturing', created_by:profile.id, organization_id:org,
+      })
+      if (error && error.code !== '23505') return unavailable()
+      found = await lookup()
+    }
+    const session = found.data
+    if (!session || (b.op === 'open' && session.offline_client_id !== offlineID)) return conflict()
+    if (session.status !== 'capturing' || session.review_status !== 'draft' || session.workflow_template_id) {
+      return fail('This web inspection is locked or requires its web workflow.')
+    }
+    const bucket = db.storage.from('documentation-captures')
+    const prefix = `organizations/${org}/sessions/${sid}/captures/`
+    const path = (file: z.infer<typeof media>) => prefix + 'ios-' + file.id + '-' + file.digest + '.jpg'
+    const allowed = async (files: z.infer<typeof media>[]) => validateCaptureBillingAccess(sid,
+      files.map(f => ({ size:f.size, mimeType:'image/jpeg' })))
+    if (b.op === 'upload' && b.file) {
+      const access = await allowed([b.file])
+      if (!access.ok) return fail(access.error || 'Storage limit reached.',403)
+      const key = path(b.file)
+      const info = await bucket.info(key)
+      if (info.data) return info.data.size === b.file.size ? reply({ exists:true }) : conflict()
+      const signed = await bucket.createSignedUploadUrl(key, { upsert:false })
+      if (signed.error) return unavailable()
+      return reply({ url:signed.data.signedUrl })
+    }
+    const rows = () => db.from('capture_items')
+      .select('id,documentation_item_id,attachment_order,technician_note,severity,note_source,storage_path,mime_type,file_size_bytes,captured_at,updated_at,report_order,include_in_report,type,content_hash_sha256,evidence_review_status')
+      .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null)
+    if (b.op === 'download' && b.photo) {
+      const { data: photo } = await rows().eq('id',b.photo).maybeSingle()
+      if (!photo?.storage_path?.startsWith(prefix) || !photo.include_in_report ||
+          photo.evidence_review_status === 'excluded' || !photo.mime_type?.startsWith('image/')) return conflict()
+      const signed = await bucket.createSignedUrl(photo.storage_path,120)
+      if (signed.error) return unavailable()
+      return reply({url:signed.data.signedUrl,size:photo.file_size_bytes,digest:photo.content_hash_sha256})
+    }
+    const groups = await db.from('documentation_items').select('id,item_kind,title,item_order,include_in_report,review_status,client_item_id')
+      .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null).order('item_order').limit(501)
+    const captures = await rows().order('attachment_order').limit(501)
+    if (groups.error || captures.error) return unavailable()
+    if (groups.data.length > 500 || captures.data.length > 500 ||
+        groups.data.some(g => !g.include_in_report || g.review_status === 'excluded') ||
+        captures.data.some(c => !c.include_in_report || c.evidence_review_status === 'excluded' ||
+          !groups.data.some(g => g.id === c.documentation_item_id) ||
+          (c.storage_path ? !c.mime_type?.startsWith('image/') : c.type !== 'text_note'))) {
+      return fail('This session includes excluded or unsupported evidence. Continue on the web.')
+    }
+    const entries = groups.data.flatMap(g => {
+      const attachments = captures.data.filter(c => c.documentation_item_id === g.id)
+      const first = attachments[0]
+      if (!first) return []
+      return [{ id:g.id, name:g.title || '', note:first.technician_note || '', severity:first.severity,
+        at:Date.parse(first.captured_at), form:g.item_kind === 'document', voice:first.note_source === 'voice',
+        photos:attachments.filter(c => c.storage_path).map(c => c.id), version:first.updated_at }]
+    })
+    const revision = evidenceRevision(session,groups.data,captures.data)
+    if (['prepare','approve','retrieve'].includes(b.op)) {
+      if (!entries.length) return conflict()
+      const result = await signedAction(db,profile,sid,revision,b.op,b.approval,b.baseID)
+      if (!result) return conflict()
+      return reply(result, 'error' in result ? 403 : 200)
+    }
+    if (b.op === 'open' || b.op === 'read') {
+      const last = await latest(org,sid)
+      const approval = last?.revision === revision ? receipt(last) : null
+      return reply({ revision, approval, id:sid, title:session.title, customer:session.customer_name || '',
+        date:Date.parse(session.created_at || '') || 0, items:entries })
+    }
+    const v = b.value
+    if (b.op !== 'put' || !v || (!v.note.trim() && !v.photos.length) || new Set(v.photos).size !== v.photos.length) {
+      return fail('Invalid observation.',422)
+    }
+    const existing = entries.find(e => e.id === v.id)
+    const group = groups.data.find(g => g.id === v.id)
+    if (group && (group.review_status !== 'unreviewed' || (group.title || '') !== v.name)) return conflict()
+    if (existing && (existing.version !== b.version || existing.form !== v.form ||
+        !existing.photos.every((p,i) => p === v.photos[i]) || (!existing.photos.length && v.photos.length))) return conflict()
+    if (!existing && b.version) return conflict()
+    const more = v.photos.slice(existing?.photos.length ?? 0)
+    const files = b.files ?? []
+    if (more.length !== files.length || more.some((p,i) => files[i].id !== p)) return conflict()
+    const access = await allowed(files)
+    if (!access.ok) return fail(access.error || 'Storage limit reached.',403)
+    for (const f of files) {
+      const info = await bucket.info(path(f))
+      if (info.error || info.data.size !== f.size || info.data.contentType !== 'image/jpeg') return conflict()
+      const object = await bucket.download(path(f))
+      if (object.error) return unavailable()
+      const bytes = Buffer.from(await object.data.arrayBuffer())
+      if (bytes[0] !== 255 || bytes[1] !== 216 || createHash('sha256').update(bytes).digest('hex') !== f.digest) return conflict()
+    }
+    const current = await lookup()
+    if (current.error || current.data?.status !== 'capturing' || current.data.review_status !== 'draft') return conflict()
+    const scope = { organization_id:org, documentation_session_id:sid }
+    if (!group) {
+      const { error } = await db.from('documentation_items').insert({ ...scope, id:v.id, client_item_id:'ios:'+v.id,
+        item_kind:v.form ? 'document' : files.length ? 'observation' : 'note', title:v.name || null,
+        item_order:Math.max(0,...groups.data.map(g => g.item_order))+1, description:v.note || null })
+      if (error) return error.code === '23505' ? conflict() : unavailable()
+    }
+    const primary = captures.data.find(c => c.documentation_item_id === v.id)
+    if (primary && existing && (existing.note !== v.note || existing.severity !== (v.severity ?? null))) {
+      const result = await db.from('capture_items').update({technician_note:v.note || null,
+        severity:v.severity ?? null, note_source:v.voice ? 'voice' : 'edited', updated_at:new Date().toISOString()})
+        .match(scope).eq('id',primary.id).eq('updated_at',existing.version).is('deleted_at',null).select('id').maybeSingle()
+      if (result.error) return unavailable()
+      if (!result.data) return conflict()
+    }
+    if (files.length || !existing) {
+      const order = Math.max(0,...captures.data.map(c => c.report_order || 0))
+      const additions: Database['public']['Tables']['capture_items']['Insert'][] = (files.length ? files : [null]).map((f,i) => {
+        const position = (existing?.photos.length ?? 0)+i+1
+        const note = position === 1 ? v.note || null : null
+        return { ...scope, id:f?.id ?? v.id, documentation_item_id:v.id, attachment_order:position,
+          attachment_kind:!f ? 'note' : v.form ? 'document' : position === 1 ? 'primary' : 'supporting',
+          type:!f ? 'text_note' : v.form ? 'document' : 'photo', media_kind:f ? 'image' : 'note',
+          captured_at:new Date(v.at).toISOString(), technician_note:note, note_source:v.voice ? 'voice' : 'manual',
+          transcript_status:note ? 'completed' : 'not_started', transcript:v.voice ? note : null,
+          severity:position === 1 ? v.severity ?? null : null, report_order:order+i+1,
+          ai_status:f ? 'needs_review' : 'extracted', processing_status:'saved',
+          storage_path:f ? path(f) : null, original_filename:f ? f.id+'.jpg' : null,
+          mime_type:f ? 'image/jpeg' : null, file_size_bytes:f?.size ?? null, content_hash_sha256:f?.digest ?? null }
+      })
+      const inserted = await db.from('capture_items').insert(additions)
+      if (inserted.error) return inserted.error.code === '23505' ? conflict() : unavailable()
+      const usage = {supabase:db,organizationId:org,createdBy:profile.id,metadata:{session_id:sid,item_id:v.id}}
+      await recordUsageEvent({...usage,eventType:'capture_uploaded',quantity:additions.length})
+      if (files.length) await recordUsageEvent({...usage,eventType:'storage_bytes_added',quantity:files.reduce((n,f)=>n+f.size,0)})
+    }
+    if (await invalidateReportApprovalForSessionId(db,org,sid)) return unavailable()
+    revalidateReportWorkflow(sid)
+    return reply({ok:true})
+  } catch { return unavailable() }
+}
