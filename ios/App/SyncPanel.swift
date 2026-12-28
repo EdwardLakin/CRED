@@ -27,15 +27,24 @@ struct WorkspaceRoot: View {
 }
 
 private struct WebLogin: UIViewRepresentable {
+    let verify: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let web = WKWebView()
         web.navigationDelegate = context.coordinator
+        // Next.js can replace the URL without a full page navigation.
+        context.coordinator.observation = web.observe(\.url, options: [.new]) { [weak web] _, _ in
+            DispatchQueue.main.async {
+                guard let web, LoginReturn.shouldVerify(web.url, site: WorkspaceAPI.site) else { return }
+                verify()
+            }
+        }
         web.load(URLRequest(url: WorkspaceAPI.site.appendingPathComponent("sign-in")))
         return web
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var observation: NSKeyValueObservation?
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url
@@ -183,6 +192,27 @@ struct SyncPanel: View {
     @State private var errorText = ""
     @State private var pending = false
 
+    private func verifyLogin() {
+        guard login, !pending else { return }
+        pending = true
+        Task { @MainActor in
+            defer { pending = false }
+            do {
+                let user = try await WorkspaceAPI(nil).identity()
+                guard login else { return }
+                if let account {
+                    guard account.scope == user.scope else { throw SyncFailure.access }
+                    sync.retry()
+                } else {
+                    candidate = user
+                }
+            } catch {
+                errorText = error.localizedDescription
+            }
+            login = false
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -272,27 +302,17 @@ struct SyncPanel: View {
                 .reportPreview($preview)
                 .sheet(isPresented: $login) {
                     NavigationStack {
-                        WebLogin().navigationTitle("CRED").navigationBarTitleDisplayMode(.inline)
+                        WebLogin(verify: verifyLogin).navigationTitle("CRED").navigationBarTitleDisplayMode(.inline)
                             .toolbar {
-                                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { login = false } }
+                                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { login = false }.disabled(pending) }
                                 ToolbarItem(placement: .confirmationAction) {
-                                    Button("Continue") {
-                                        Task {
-                                            pending = true
-                                            defer { pending = false }
-                                            do {
-                                                let user = try await WorkspaceAPI(nil).identity()
-                                                if let account {
-                                                    guard account.scope == user.scope else { throw SyncFailure.access }
-                                                    sync.retry()
-                                                } else { candidate = user }
-                                            } catch { errorText = error.localizedDescription }
-                                            login = false
-                                        }
-                                    }.disabled(pending)
+                                    Button("Continue", action: verifyLogin).disabled(pending)
                                 }
                             }
+                            .disabled(pending)
+                            .overlay { if pending { ProgressView("Checking workspace…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
                     }
+                    .interactiveDismissDisabled(pending)
                 }.settingsError($errorText)
         }
     }

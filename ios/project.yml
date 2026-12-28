@@ -10,6 +10,7 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: Listen for CRED and capture notes during a voice session you start, including while locked.
         NSSpeechRecognitionUsageDescription: Recognize CRED commands and convert spoken findings into editable notes on this device.

@@ -82,6 +82,13 @@ else
     PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$build" archive
   auth+=(-allowProvisioningUpdates)
 fi
+# Verify the signed product, including the automatic signing fallback.
+appInfo="$folder/CRED.xcarchive/Products/Applications/CRED.app/Info.plist"
+if [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$appInfo")" != false ]]; then
+  echo "::error::Missing or unexpected CRED encryption declaration"
+  exit 1
+fi
+echo "Verified CRED archive encryption declaration"
 plist="$folder/ExportOptions.plist"
 plutil -create xml1 "$plist"
 plutil -insert teamID -string "$team" "$plist"
