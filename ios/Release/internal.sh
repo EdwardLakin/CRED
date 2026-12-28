@@ -43,7 +43,21 @@ pass=$(openssl rand -hex 24)
 security create-keychain -p "$pass" "$chain"
 security set-keychain-settings -lut 2700 "$chain"
 security unlock-keychain -p "$pass" "$chain"
-security import "$folder/cert.p12" -k "$chain" -P "$CRED_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+if ! security import "$folder/cert.p12" -k "$chain" -P "$CRED_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security; then
+  # Verify the supplied P12 with OpenSSL 3. Repackage in Keychain-compatible
+  # format only after the original password and integrity check succeed.
+  ssl="$(brew --prefix openssl@3)/bin/openssl"
+  if ! "$ssl" pkcs12 -legacy -in "$folder/cert.p12" -passin env:CRED_CERT_PASSWORD -noout; then
+    echo "::error::OpenSSL could not verify BUILD_CERTIFICATE_BASE64 with P12_PASSWORD"
+    exit 1
+  fi
+  export TEMP_CERT_PASS="$pass"
+  "$ssl" pkcs12 -legacy -in "$folder/cert.p12" -passin env:CRED_CERT_PASSWORD -noenc |
+    "$ssl" pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+      -passout env:TEMP_CERT_PASS -out "$folder/apple.p12"
+  unset TEMP_CERT_PASS
+  security import "$folder/apple.p12" -k "$chain" -P "$pass" -T /usr/bin/codesign -T /usr/bin/security
+fi
 unset CRED_CERT_PASSWORD
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" >/dev/null
 security list-keychains -d user -s "$chain" "$HOME/Library/Keychains/login.keychain-db"
