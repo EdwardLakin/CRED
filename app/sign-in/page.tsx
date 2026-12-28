@@ -36,6 +36,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
             <div className="field-stack">
               <Label htmlFor="password">Password</Label>
               <Input id="password" name="password" type="password" autoComplete="current-password" required />
+              <Link href="/forgot-password" style={{alignSelf: "flex-end", paddingBlock: 8}}>Forgot password?</Link>
             </div>
             <Button type="submit">Sign in</Button>
           </form>

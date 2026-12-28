@@ -1614,6 +1614,7 @@ export interface Database {
     }
     Views: Record<string, never>
     Functions: {
+      cred_recovery_allowed: { Args: { mail_key: string; source_key: string }; Returns: boolean }
       soft_delete_documentation_item: {
         Args: {
           p_session_id: string

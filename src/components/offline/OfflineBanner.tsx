@@ -1,10 +1,14 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useOffline } from "@/features/offline/OfflineProvider";
 import { SyncQueueDetails } from "./SyncQueueDetails";
 
 export function OfflineBanner() {
   const { online, syncing, pendingCaptures, lastError, syncNow } = useOffline();
+
+  const path = usePathname();
+  if (path === "/forgot-password" || path === "/reset-password" || path === "/sign-in") return null;
 
   if (online && !syncing && pendingCaptures === 0 && !lastError) {
     return null;
