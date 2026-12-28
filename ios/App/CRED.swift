@@ -11,68 +11,6 @@ struct CREDApp: App {
     var body: some Scene { WindowGroup { Dashboard() } }
 }
 
-struct Dashboard: View {
-    @State private var jobs: [Inspection] = []
-    @State private var ready = false
-    @State private var template = Template.general
-    @State private var asset = ""
-    @State private var customer = ""
-    @State private var inspector = ""
-    @State private var failure = ""
-    @State private var path: [UUID] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            Form {
-                Section("New inspection") {
-                    Picker("Template", selection: $template) {
-                        ForEach(Template.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    TextField("Inspection name or unit number", text: $asset)
-                    TextField("Customer", text: $customer)
-                    TextField(template == .forklift ? "Inspector name (required)" : "Inspector or business", text: $inspector)
-                    Button("Start inspection", systemImage: "plus.circle.fill") {
-                        var job = Inspection(asset: asset, customer: customer, inspector: inspector)
-                        job.template = template
-                        do {
-                            let next = [job] + jobs
-                            try archive.write(next)
-                            jobs = next
-                            asset = ""
-                            customer = ""
-                            path.append(job.id)
-                        } catch { failure = error.localizedDescription }
-                    }.disabled(!ready || (template == .forklift && inspector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-                Section("Saved on this device only") {
-                    ForEach(jobs) { job in
-                        NavigationLink(value: job.id) {
-                            VStack(alignment: .leading) {
-                                Text(job.asset).font(.headline)
-                                Text(job.kind.rawValue).font(.subheadline)
-                                Text("\(job.customer) · \(job.findings.count) findings · \(job.reviewed ? "Reviewed" : "Draft")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("CRED")
-            .navigationDestination(for: UUID.self) { id in
-                if let index = jobs.firstIndex(where: { $0.id == id }) {
-                    Workspace(jobs: $jobs, index: index)
-                }
-            }
-            .task {
-                guard !ready else { return }
-                do { jobs = try archive.load(); ready = true }
-                catch { failure = "Could not open saved inspections. New writes paused. \(error.localizedDescription)" }
-            }
-        }
-    }
-}
-
 struct Workspace: View {
     @Binding var jobs: [Inspection]
     let index: Int
@@ -84,6 +22,7 @@ struct Workspace: View {
     @State private var checked = false
     @State private var failure = ""
     @State private var pdf: URL?
+    @State private var openedFromDashboard = false
 
     @State private var spokenItem: Finding?
     @State private var snap = false
@@ -317,24 +256,20 @@ struct Workspace: View {
                 switch screen {
                 case .capture: command.stop(); dismiss()
                 case .review: screen = .capture
+                case .export where openedFromDashboard:
+                    if let pdf { try? FileManager.default.removeItem(at: pdf) }
+                    dismiss()
                 case .approve, .export: screen = .review
                 }
             }) {
                 Button("Inspection details") { details = true }
-                if screen == .capture && job.reviewed && job.signature != nil {
-                    Button("Open approved PDF") {
-                        do {
-                            command.stop()
-                            try archive.checkFiles(job)
-                            let file = try Report.export(job)
-                            if let pdf { try? FileManager.default.removeItem(at: pdf) }
-                            pdf = file
-                            screen = .export
-                            failure = ""
-                        } catch { failure = error.localizedDescription }
-                    }.disabled(!checked || busy || recovered != nil)
+                if screen == .capture && job.isApproved {
+                    Button("Open approved PDF") { openApprovedPDF() }
+                        .disabled(!checked || busy || recovered != nil)
                 }
-                if screen != .capture { Button("Return to capture") { screen = .capture } }
+                if screen != .capture {
+                    Button("Return to capture") { openedFromDashboard = false; screen = .capture }
+                }
             }
             switch screen {
             case .capture: page
@@ -377,7 +312,11 @@ struct Workspace: View {
         }
         .task {
             guard !checked else { return }
-            do { recovered = try archive.recover(job.id); checked = true }
+            do {
+                recovered = try archive.recover(job.id)
+                checked = true
+                if recovered == nil && job.isApproved { openApprovedPDF(fromDashboard: true) }
+            }
             catch { failure = "Could not recover the draft. Editing paused." }
         }
         .fullScreenCover(item: $editing) { item in
@@ -390,6 +329,19 @@ struct Workspace: View {
                 failure = ""
             }
         }
+    }
+
+    private func openApprovedPDF(fromDashboard: Bool = false) {
+        do {
+            command.stop()
+            try archive.checkFiles(job)
+            let file = try Report.export(job)
+            if let pdf { try? FileManager.default.removeItem(at: pdf) }
+            pdf = file
+            openedFromDashboard = fromDashboard
+            screen = .export
+            failure = ""
+        } catch { failure = error.localizedDescription }
     }
 
     private func approve(_ next: Inspection) throws {
