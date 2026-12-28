@@ -17,6 +17,17 @@ final class WorkspaceIndexTests: XCTestCase {
         XCTAssertEqual(rows(.all, "", [b.id]), [a.id,c.id])
     }
 
+    func testLocalDraftKeepsOnlineApprovalVisible() {
+        let report = SessionChoice(id: UUID(), title: "Roof")
+        for filter in [InspectionFilter.all, .approved] {
+            let rows = filter.webRows(drafts: [report], approved: [report],
+                                      saved: [report.id], query: "")
+            XCTAssertEqual(rows.map(\.id), [report.id])
+            XCTAssertTrue(filter.webRows(drafts: [], approved: [report], saved: [report.id],
+                                         savedApproved: [report.id], query: "").isEmpty)
+        }
+    }
+
     func testApprovalDuringRefresh() {
         let a = SessionChoice(id: UUID(), title: "Roof")
         XCTAssertTrue(InspectionFilter.drafts.webRows(drafts: [a], approved: [a], saved: [], query: "").isEmpty)

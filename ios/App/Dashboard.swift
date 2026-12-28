@@ -255,7 +255,8 @@ struct Dashboard: View {
         let matches = filter.results(in: jobs, query: query)
         let local = filter.results(in: localJobs, query: query)
         let remote = filter.webRows(drafts: sync.choices, approved: sync.reports,
-                                    saved: Set(jobs.map(\.id)), query: query)
+                                    saved: Set(jobs.map(\.id)),
+                                    savedApproved: Set(jobs.filter(\.isApproved).map(\.id)), query: query)
         return LazyVStack(alignment: .leading, spacing: 9) {
             Text(account?.name ?? "Recent").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if matches.isEmpty && remote.isEmpty {
