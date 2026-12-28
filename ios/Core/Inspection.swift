@@ -9,6 +9,7 @@ struct Finding: Codable, Identifiable, Equatable {
     var note = ""
     var severity: Severity?
     var photoIDs: [UUID] = []
+    var markedCopies: [UUID: UUID]?
     var transcript: String?
     var step: Step?
     var hasEvidence: Bool {

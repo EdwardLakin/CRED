@@ -61,7 +61,7 @@ enum Report {
                 paragraph(item.note)
                 for id in item.photoIDs {
                     autoreleasepool {
-                        guard let image = UIImage(contentsOfFile: archive.photo(id).path) else { missing = true; return }
+                        guard let image = UIImage(contentsOfFile: archive.photo(item.displayed(id)).path) else { missing = true; return }
                         let scale = min(540 / image.size.width, 290 / image.size.height)
                         let height = image.size.height * scale
                         if y + height > 750 { begin(); paragraph(title + "    /    Evidence", bold: true) }

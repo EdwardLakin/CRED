@@ -7,6 +7,13 @@ targets:
     type: application
     platform: iOS
     sources: [Core, App]
+    info:
+      path: Generated/Info.plist
+      properties:
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: Listen for CRED and capture notes during a voice session you start, including while locked.
+        NSSpeechRecognitionUsageDescription: Recognize CRED commands and convert spoken findings into editable notes on this device.
+        NSCameraUsageDescription: Take inspection photos by button or voice command while CRED is open.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.profixiq.cred.preview
@@ -17,9 +24,6 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_NSCameraUsageDescription: Photograph evidence for the selected inspection.
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate an inspection finding while the microphone is active.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Turn your spoken observations into editable inspection notes on this device.
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 1
 schemes:

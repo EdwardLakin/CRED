@@ -107,6 +107,17 @@ export default async function GuidedCapturePage({
     .order("captured_at", { ascending: false });
 
   const captureItems = captures ?? [];
+  const anchor = addTo ? captureItems.find(c => c.id === addTo || c.observation_group_id === addTo) : null;
+  if (addTo && !anchor) notFound();
+  const target = anchor?.documentation_item_id ? (await supabase.from("documentation_items")
+    .select("id, client_item_id").eq("id", anchor.documentation_item_id)
+    .eq("documentation_session_id", session.id).eq("organization_id", profile.organization_id)
+    .eq("item_kind", "observation").is("deleted_at", null).maybeSingle()).data : null;
+  if (anchor?.documentation_item_id && !target) notFound();
+  const offset = anchor ? captureItems.filter(c => target
+    ? c.documentation_item_id === target.id
+    : c.id === addTo || c.observation_group_id === addTo
+  ).reduce((max, c) => Math.max(max, c.attachment_order ?? c.group_order ?? 1), 0) : 0;
   const { count: capturedItemCount } = await supabase
     .from("documentation_items")
     .select("id", { count: "exact", head: true })
@@ -190,6 +201,9 @@ export default async function GuidedCapturePage({
         id="main-capture-card"
       >
         <AddCaptureForm
+          key={addTo || "new"}
+          existingItem={target}
+          existingPhotoCount={offset}
           sessionId={session.id}
           organizationId={session.organization_id}
           userId={profile.user_id}

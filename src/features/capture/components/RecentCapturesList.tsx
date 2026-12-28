@@ -186,23 +186,22 @@ export function RecentCapturesList({
     );
   }
 
-  const lightboxItems = observations
-    .flatMap((item) => item.captures)
-    .filter(
-      (capture) => captureIsImage(capture) && Boolean(signedUrls[capture.id]),
-    )
-    .map((capture) => ({
-      id: capture.id,
-      src: signedUrls[capture.id],
-      title: getCaptureLabel(capture, "observation"),
-      note:
-        capture.technician_note?.trim() || capture.transcript?.trim() || null,
-    }));
-
   function renderRows(items: RecentItem[]) {
     return (
       <div className={styles.recentList}>
         {items.map((item) => {
+          const lightboxItems = item.captures
+            .filter(
+              (capture) => captureIsImage(capture) && Boolean(signedUrls[capture.id]),
+            )
+            .map((capture) => ({
+              id: capture.id,
+              src: signedUrls[capture.id],
+              title: getCaptureLabel(capture, "observation"),
+              note:
+                capture.technician_note?.trim() || capture.transcript?.trim() || item.title,
+            }));
+
           const photoCount = getPhotoCount(item);
           const thumbnailId = item.thumbnail?.id;
           const sessionId = item.captures[0].documentation_session_id;

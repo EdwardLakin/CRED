@@ -1,5 +1,6 @@
 "use client";
 
+import { orderPhotos } from "../photo-order";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -460,6 +461,8 @@ export function AddCaptureForm({
   maxVideoFileSizeBytes,
   maxFileSizeLabel,
   observationGroupId = null,
+  existingItem = null,
+  existingPhotoCount = 0,
 }: {
   sessionId: string;
   organizationId: string;
@@ -479,6 +482,8 @@ export function AddCaptureForm({
   maxFileSizeLabel?: string;
   imageAiAssistEnabled?: boolean;
   observationGroupId?: string | null;
+  existingItem?: { id: string; client_item_id: string } | null;
+  existingPhotoCount?: number;
 }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -543,6 +548,11 @@ export function AddCaptureForm({
   const failedFiles = selectedFiles.filter(
     (file) => file.status === "failed" || file.status === "metadata_recovery",
   );
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const photoMode = composerSourceKind === "observation" && selectedFiles.every(f => f.type.startsWith("image/"));
+  const focused = selectedFiles.find(f => f.id === focusedId) ?? selectedFiles[0];
+  const canSort = !isSaving && !backgroundSyncCount && selectedFiles.every(f =>
+    !f.captureItemId && !f.storageUploaded && (f.status === "queued" || f.status === "failed"));
   const selectedFileCount = selectedFiles.length;
   const selectedFileCountLabel = `${selectedFileCount} ${composerSourceKind === "document" ? "file" : "photo"}${selectedFileCount === 1 ? "" : "s"}`;
   const uploadableFiles =
@@ -728,10 +738,12 @@ export function AddCaptureForm({
   useEffect(() => {
     activeObservationGroupIdRef.current = observationGroupId;
     if (observationGroupId) {
-      clientItemIdRef.current = observationGroupId;
-      legacyGroupIdsRef.current.set(observationGroupId, observationGroupId);
+      const key = existingItem?.client_item_id ?? observationGroupId;
+      clientItemIdRef.current = key;
+      if (existingItem) documentationItemIdsRef.current.set(key, existingItem.id);
+      legacyGroupIdsRef.current.set(key, observationGroupId);
     }
-  }, [observationGroupId]);
+  }, [observationGroupId, existingItem]);
 
   useEffect(() => {
     function handleOfflineCaptureSynced(event: Event) {
@@ -870,9 +882,8 @@ export function AddCaptureForm({
     const clientItemId = getActiveClientItemId();
     const sourceKind: ComposerSourceKind =
       captureIntent === "manual" ? "document" : "observation";
-    const existingAttachmentCount = selectedFilesRef.current.filter(
-      (file) => file.clientItemId === clientItemId,
-    ).length;
+    const existingAttachmentCount = selectedFilesRef.current.reduce((max, file) =>
+      file.clientItemId === clientItemId ? Math.max(max, file.attachmentOrder) : max, existingPhotoCount);
 
     return files.map((file, index) => {
       const attachmentOrder = existingAttachmentCount + index + 1;
@@ -1091,36 +1102,11 @@ export function AddCaptureForm({
       reordered[currentIndex],
     ];
 
-    const normalized = reordered.map((file, index) => ({
-      ...file,
-      attachmentOrder: index + 1,
-      attachmentKind:
-        file.sourceKind === "document"
-          ? ("document" as const)
-          : index === 0
-            ? ("primary" as const)
-            : ("supporting" as const),
-      note:
-        file.sourceKind === "observation"
-          ? index === 0
-            ? itemDescription
-            : ""
-          : file.note,
-      noteSaveStatus:
-        file.captureItemId && file.sourceKind === "observation"
-          ? ("unsaved" as const)
-          : file.noteSaveStatus,
-    }));
-
+    if (!canSort) return;
+    const normalized = orderPhotos(reordered, itemDescription, existingPhotoCount);
     selectedFilesRef.current = normalized;
     setSelectedFiles(normalized);
     normalized.forEach(persistSelectedFile);
-    normalized
-      .filter(
-        (file) =>
-          file.captureItemId && file.sourceKind === "observation",
-      )
-      .forEach((file) => scheduleSelectedFileNoteSave(file.id));
   }
 
   function scheduleSelectedFileNoteSave(fileId: string) {
@@ -1209,9 +1195,15 @@ export function AddCaptureForm({
       return;
     }
 
-    const remainingFiles = selectedFilesRef.current.filter(
-      (file) => file.id !== fileId,
-    );
+    if (isSaving || backgroundSyncCount || fileToRemove?.status === "finishing") return;
+    if (!canSort && fileToRemove?.attachmentKind === "primary" && selectedFilesRef.current.length > 1) {
+      setClientError("Retry saving this item before removing its first photo. Your description is still attached.");
+      return;
+    }
+    const rest = selectedFilesRef.current.filter(file => file.id !== fileId);
+    const remainingFiles = canSort && composerSourceKind === "observation"
+      ? orderPhotos(rest, itemDescription, existingPhotoCount) : rest;
+    if (remainingFiles !== rest) remainingFiles.forEach(persistSelectedFile);
     URL.revokeObjectURL(fileToRemove?.previewUrl ?? "");
     void deleteUploadQueueRecord(fileId);
     selectedFilesRef.current = remainingFiles;
@@ -1424,7 +1416,12 @@ export function AddCaptureForm({
               left.at(-1)?.queuedAt ?? "",
             ),
         );
-        const activeRecords = orderedItemGroups[0] ?? [];
+        if (selectedFilesRef.current.length) return;
+        const activeRecords = (observationGroupId
+          ? recordsByItem.get(existingItem?.client_item_id ?? observationGroupId)
+          : orderedItemGroups.find(group => group.some(file => file.attachmentKind !== "supporting"))
+        ) ?? [];
+        activeRecords.sort((a, b) => a.attachmentOrder - b.attachmentOrder);
         const restoredFiles = activeRecords.map((record) => ({
           ...record,
           status: record.status === "uploading" ? "queued" : record.status,
@@ -1802,7 +1799,7 @@ export function AddCaptureForm({
         const latestFile = selectedFilesRef.current.find(
           (current) => current.id === selectedFile.id,
         );
-        if (latestFile?.note && latestFile.note !== selectedFile.note) {
+        if (latestFile && latestFile.note !== selectedFile.note) {
           updateSelectedFileNoteStatus(selectedFile.id, "unsaved");
           scheduleSelectedFileNoteSave(selectedFile.id);
         } else {
@@ -2385,6 +2382,11 @@ export function AddCaptureForm({
             <span className={styles.countBadge}>{selectedFileCountLabel}</span>
           </header>
 
+          {photoMode && focused && (
+            <div className={styles.mainPhoto}>
+              <Image src={focused.previewUrl} alt="Selected item photo" fill sizes="(max-width: 600px) 90vw, 600px" unoptimized />
+            </div>
+          )}
           <div className={styles.thumbnailStrip} aria-label="Selected files">
             {selectedFiles.map((file, index) => {
               const canChangeOrder =
@@ -2392,11 +2394,14 @@ export function AddCaptureForm({
                 file.status === "failed" ||
                 file.status === "metadata_recovery" ||
                 file.status === "needs_queue_retry";
-              const canRemove = canChangeOrder && file.status !== "uploading";
+              const canRemove = canChangeOrder && !isSaving && !backgroundSyncCount;
 
               return (
-                <article key={file.id} className={styles.thumbnailTile}>
-                  <div className={styles.thumbnailFrame}>
+                <article key={file.id} className={styles.thumbnailTile} data-selected={photoMode && focused?.id === file.id}>
+                  {photoMode && selectedFiles.length === 1 ? null : <div className={styles.thumbnailFrame}>
+                    {photoMode && <button type="button" className={styles.selectPhoto}
+                      aria-label={`View photo ${index + 1}`} aria-pressed={focused?.id === file.id}
+                      onClick={() => setFocusedId(file.id)} />}
                     {file.type.startsWith("video/") ? (
                       <video src={file.previewUrl} controls preload="metadata" />
                     ) : file.type.startsWith("image/") ? (
@@ -2417,7 +2422,7 @@ export function AddCaptureForm({
                         <span>Document selected</span>
                       </div>
                     )}
-                  </div>
+                  </div>}
                   <div className={styles.thumbnailMeta}>
                     <strong>
                       {composerSourceKind === "document"
@@ -2431,13 +2436,14 @@ export function AddCaptureForm({
                       {getUploadStatusLabel(file.status, file.error)}
                     </span>
                   </div>
-                  {composerSourceKind !== "document" ? (
+                  {composerSourceKind !== "document" && canRemove ? (
                     <div className={styles.thumbnailControls}>
                       <button
                         type="button"
                         className={styles.thumbnailControl}
                         onClick={() => moveSelectedFile(file.id, -1)}
-                        disabled={!canChangeOrder || index === 0}
+                        hidden={!canSort || selectedFiles.length < 2}
+                        disabled={!canSort || index === 0}
                         aria-label={`Move photo ${index + 1} left`}
                         title="Move left"
                       >
@@ -2448,9 +2454,10 @@ export function AddCaptureForm({
                         className={styles.thumbnailControl}
                         onClick={() => moveSelectedFile(file.id, 1)}
                         disabled={
-                          !canChangeOrder || index === selectedFiles.length - 1
+                          !canSort || index === selectedFiles.length - 1
                         }
                         aria-label={`Move photo ${index + 1} right`}
+                        hidden={!canSort || selectedFiles.length < 2}
                         title="Move right"
                       >
                         →

@@ -1,0 +1,33 @@
+import Foundation
+
+enum VoiceIntent: Equatable {
+    case wake, stop, next, confirm, cancel, photo, new(String), append(String), unknown
+
+    static func parse(_ input: String, prompted: Bool) -> Self? {
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        var words = input.trimmingCharacters(in: trim)
+        let startsWithWake = words.lowercased() == "cred" ||
+            (words.lowercased().hasPrefix("cred") && words.dropFirst(4).first.map { $0.isWhitespace || $0.isPunctuation } == true)
+        guard prompted || startsWithWake else { return nil }
+        if startsWithWake { words = String(words.dropFirst(4)).trimmingCharacters(in: trim) }
+        let lower = words.lowercased()
+        switch lower {
+        case "": return .wake
+        case "stop listening", "stop voice": return .stop
+        case "what's next", "what’s next", "next item", "what is next": return .next
+        case "save item", "confirm": return .confirm
+        case "cancel item", "discard item": return .cancel
+        case "take a photo", "take photo", "take a picture", "take picture", "another photo", "add photo": return .photo
+        default:
+            for prefix in ["add finding", "new item", "add note"] where lower.hasPrefix(prefix) {
+                let tail = words.dropFirst(prefix.count)
+                guard let first = tail.first, first.isWhitespace || first.isPunctuation else { continue }
+                let body = String(tail.drop { $0.isWhitespace || ",:;".contains($0) })
+                if !body.isEmpty { return prefix == "add note" ? .append(body) : .new(body) }
+            }
+            if Step.allCases.contains(where: { lower.hasPrefix($0.rawValue.lowercased() + " ") }) ||
+                lower.hasPrefix("hydraulics ") || lower.hasPrefix("hydraulics,") { return .new(words) }
+            return .unknown
+        }
+    }
+}

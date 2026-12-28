@@ -3,3 +3,4 @@
 DerivedData/
 .swiftpm/
 App/Assets.xcassets/
+Generated/Info.plist

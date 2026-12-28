@@ -24,7 +24,15 @@ This is a source and unit-test audit. Deployment, live database policies, secret
 | Delivery | docs/REVIEW_AND_DELIVERY_GATE.md, src/features/evidence/deliverables/share.ts, src/features/branding/, src/features/signatures/ | Web email, sharing, branding and signature flows exist. Evidence deliverable links support expiry and disabling. Check each report type separately. Local PDF copies cannot be revoked. |
 | Operations | .github/workflows/, tests/, docs/STATE.md | Local web suite excludes integration tests. Verify credentials and actual executed test counts on the test project. Confirm monitoring, sender setup, storage limits and migration history before release. |
 
-## Current engineering preview
+## Four-step capture preview
+
+Capture → Review → Approve → Export. Findings own the note and rating. Ordered photos point to untouched local originals and optional marked copies. Review and PDF display the marked copy. Editing a saved item clears approval and signature. The web composer now scopes the viewer to one item, continues attachment order on append and retains a shared note when reordering queued photos. Markup is native only.
+
+Start voice once in the inspection. Say “CRED, add finding, severity high, cylinder leaking.” Wait for readback, then say “Take photo”, “Another photo”, “Add note, left side” or “Save item”. Use the wake word again after ten seconds. Say “CRED, stop listening” to end the session. The app uses on-device English speech, with Bluetooth routing and background audio requested. This implementation needs physical testing for false wakes, interruptions, speaker feedback, locked capture and AirPods. The camera needs a visible app and authorization. While protected storage is unavailable, a new spoken draft is in memory only until unlock. Approval, signatures and delivery remain manual.
+
+Test with fictional data. Add three images in order, mark the second, change the first photo, restore the original, remove one and reopen. Inspect the exported PDF for one note, correct order and markup. Verify cancelling an edit leaves the saved item untouched. Current internal checks include 12 Swift tests and 510 web tests.
+
+## Previous engineering preview
 
 The second increment adds a guided forklift inspection, explicit field routing, a drawn inspector signature and draft recovery. Unit number comes from the starting asset. Name the other five fields as listed in the checklist, or say “Hydraulics, severity high, left cylinder leaking.” Review the proposed destination and save. Editing a saved finding clears the signature and approval. Saved photos must exist and have content before approval. Draft recovery covers finding-editor changes and pending editor transcripts after a successful checkpoint. The initial workspace dictation needs Review before it is checkpointed. Removed photo files may remain locally.
 
@@ -70,7 +78,7 @@ The upload requires an existing CRED App Store Connect app, a matching registere
 
 Device acceptance sequence
 1. Start a forklift inspection with fictional data and confirm a missing inspector prevents creation.
-2. Dictate the hydraulics example, correct the note, attach two photos and save. Dictate a second observation for the same field and verify the first remains.
+2. Use Start voice for the hydraulics example, correct the note, attach two photos and save. Dictate a second observation for the same field and verify the first remains.
 3. Enter a partial meter note, terminate the app after checkpoint, reopen the same inspection and resume. Confirm no other inspection sees that draft.
 4. Complete all remaining fields. Sign using touch or Pencil, approve and inspect PDF pages and photo captions. Change one finding and verify signing and approval are required again.
 5. Repeat offline, try microphone denial and test a headset interruption. Confirm typed capture remains available. No preview records should appear on the web.

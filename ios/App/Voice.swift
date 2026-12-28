@@ -7,12 +7,28 @@ final class Voice: ObservableObject {
     @Published var recording = false
     @Published var partial = ""
     @Published var status = ""
+    @Published private(set) var handsFree = false
+    private let speaker = AVSpeechSynthesizer()
+    private var silence: Task<Void, Never>?
+    private var recycle: Task<Void, Never>?
+    private var promptedUntil = Date.distantPast
+    private var initialReply: String?
+    private var handler: ((VoiceIntent) -> String?)?
+    private var recognizer: SFSpeechRecognizer?
     private let engine = AVAudioEngine()
     private var task: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var token = UUID()
     private var tapped = false
     private var active = false
+
+    func listen(_ handle: @escaping (VoiceIntent) -> String?, reply: String? = nil) {
+        guard !recording else { return }
+        handsFree = true
+        initialReply = reply
+        handler = handle
+        start()
+    }
 
     func start() {
         guard !recording else { return }
@@ -38,36 +54,104 @@ final class Voice: ObservableObject {
             }
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.record, mode: .measurement)
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
                 try session.setActive(true)
                 active = true
-                let input = engine.inputNode
-                let format = input.outputFormat(forBus: 0)
-                guard format.channelCount > 0, format.sampleRate > 0 else {
-                    stop("No microphone available.")
-                    return
+                self.recognizer = recognizer
+                if let reply = initialReply {
+                    initialReply = nil
+                    speaker.speak(AVSpeechUtterance(string: reply))
+                    repeat {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard current == token else { return }
+                    } while speaker.isSpeaking
+                    promptedUntil = Date().addingTimeInterval(10)
                 }
-                let buffer = SFSpeechAudioBufferRecognitionRequest()
-                buffer.requiresOnDeviceRecognition = true
-                buffer.shouldReportPartialResults = true
-                request = buffer
-                input.installTap(onBus: 0, bufferSize: 1024, format: format) { samples, _ in
-                    buffer.append(samples)
-                }
-                tapped = true
-                try engine.start()
-                status = "Listening…"
-                task = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
-                    let text = result?.bestTranscription.formattedString
-                    let done = result?.isFinal == true
-                    let failed = error != nil
-                    Task { @MainActor in
-                        guard let self, self.token == current else { return }
-                        if let text, !text.isEmpty { self.partial = text }
-                        if failed || done { self.stop(failed ? "Speech interrupted. Check the text." : "") }
-                    }
-                }
+                try listenAgain()
             } catch { stop("Could not start the microphone. Try typing.") }
+        }
+    }
+
+    private func listenAgain() throws {
+        guard let recognizer, recording else { return }
+        token = UUID()
+        let current = token
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0 else {
+            stop("No microphone available.")
+            return
+        }
+        let buffer = SFSpeechAudioBufferRecognitionRequest()
+        buffer.requiresOnDeviceRecognition = true
+        buffer.shouldReportPartialResults = true
+        buffer.contextualStrings = ["CRED", "Hydraulics", "Hour meter", "Add finding", "Save item"]
+        request = buffer
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { samples, _ in buffer.append(samples) }
+        tapped = true
+        if !engine.isRunning { try engine.start() }
+        status = handsFree ? "Listening for CRED…" : "Listening…"
+        task = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
+            let words = result?.bestTranscription.formattedString
+            let done = result?.isFinal == true
+            let failed = error != nil
+            let noSpeech = (error as NSError?)?.code == 1110
+            Task { @MainActor in
+                guard let self, self.token == current else { return }
+                if self.handsFree {
+                    if failed && !noSpeech { self.stop("Voice interrupted. Tap Start voice to resume."); return }
+                    if let words, !words.isEmpty { self.partial = words }
+                    if done || noSpeech { self.process(); return }
+                    self.silence?.cancel()
+                    self.silence = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(1550))
+                        guard !Task.isCancelled, self.token == current else { return }
+                        self.process()
+                    }
+                } else {
+                    if let words, !words.isEmpty { self.partial = words }
+                    if failed || done { self.stop(failed ? "Speech interrupted. Check the text." : "") }
+                }
+            }
+        }
+        if handsFree {
+            recycle = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(48))
+                guard !Task.isCancelled, let self, self.token == current, self.partial.isEmpty else { return }
+                self.process()
+            }
+        }
+    }
+
+    private func process() {
+        let intent = VoiceIntent.parse(partial, prompted: Date() < promptedUntil)
+        partial = ""
+        promptedUntil = .distantPast
+        token = UUID()
+        let current = token
+        silence?.cancel()
+        recycle?.cancel()
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        request?.endAudio()
+        task?.cancel()
+        task = nil
+        request = nil
+        if intent == .stop { stop("Voice off"); return }
+        let reply = intent.flatMap { handler?($0) }
+        guard handsFree else { return }
+        if let reply {
+            status = reply
+            speaker.speak(AVSpeechUtterance(string: reply))
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard self.token == current else { return }
+            } while self.speaker.isSpeaking
+            if reply != nil { self.promptedUntil = Date().addingTimeInterval(10) }
+            do { try self.listenAgain() } catch { self.stop("Voice interrupted. Start voice again.") }
         }
     }
 
@@ -87,8 +171,16 @@ final class Voice: ObservableObject {
 
     func stop(_ message: String = "") {
         token = UUID()
+        silence?.cancel()
+        recycle?.cancel()
+        speaker.stopSpeaking(at: .immediate)
+        if handsFree { partial = "" }
+        handsFree = false
+        promptedUntil = .distantPast
+        handler = nil
+        recognizer = nil
+        if engine.isRunning { engine.stop() }
         if tapped {
-            engine.stop()
             engine.inputNode.removeTap(onBus: 0)
             tapped = false
         }

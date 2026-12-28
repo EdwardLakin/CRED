@@ -110,7 +110,7 @@ struct AccountScope: Codable, Equatable {
 extension Archive {
     func checkFiles(_ inspection: Inspection) throws {
         for finding in inspection.findings {
-            for id in finding.photoIDs {
+            for id in finding.requiredFiles {
                 let values = try photo(id).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else {
                     throw CocoaError(.fileReadCorruptFile)
