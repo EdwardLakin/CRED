@@ -33,6 +33,12 @@ bundle=com.profixiq.cred
 team=$(profile TeamIdentifier:0)
 uuid=$(profile UUID)
 [[ "$uuid" =~ ^[A-Fa-f0-9-]{36}$ && "$(profile Entitlements:application-identifier)" == *."$bundle" && "$(profile Entitlements:get-task-allow)" == false ]] || { echo "::error::Expected an App Store profile for CRED"; exit 1; }
+build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+echo "CRED internal build $build"
+ssl="$(brew --prefix openssl@3)/bin/openssl"
+auth=(-authenticationKeyPath "$key" -authenticationKeyID "$CRED_KEY_ID" -authenticationKeyIssuerID "$CRED_ISSUER_ID")
+if "$ssl" pkcs12 -legacy -in "$folder/cert.p12" -passin env:CRED_CERT_PASSWORD -noout 2>/dev/null; then
+  signing=manual
 profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 mkdir -p "$profiles"
 if [[ ! -e "$profiles/$uuid.mobileprovision" ]]; then
@@ -61,24 +67,35 @@ fi
 unset CRED_CERT_PASSWORD
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" >/dev/null
 security list-keychains -d user -s "$chain" "$HOME/Library/Keychains/login.keychain-db"
-build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-echo "CRED internal build $build"
 xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$folder/CRED.xcarchive" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" DEVELOPMENT_TEAM="$team" \
   PROVISIONING_PROFILE_SPECIFIER="$uuid" PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$build" archive
+else
+  echo "Local certificate unavailable. Requesting Apple cloud signing for CRED at export."
+  signing=automatic
+  unset CRED_CERT_PASSWORD
+  rm -f "$folder/cert.p12"
+  xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath "$folder/CRED.xcarchive" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team" \
+    PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$build" archive
+  auth+=(-allowProvisioningUpdates)
+fi
 plist="$folder/ExportOptions.plist"
 plutil -create xml1 "$plist"
 plutil -insert teamID -string "$team" "$plist"
 plutil -insert method -string app-store-connect "$plist"
 plutil -insert destination -string upload "$plist"
-plutil -insert signingStyle -string manual "$plist"
+plutil -insert signingStyle -string "$signing" "$plist"
+if [[ "$signing" == manual ]]; then
 plutil -insert signingCertificate -string "Apple Distribution" "$plist"
 plutil -insert provisioningProfiles -json "{\"$bundle\":\"$uuid\"}" "$plist"
+fi
 plutil -insert testFlightInternalTestingOnly -bool YES "$plist"
 plutil -insert manageAppVersionAndBuildNumber -bool NO "$plist"
 xcodebuild -exportArchive -archivePath "$folder/CRED.xcarchive" \
   -exportPath "$folder/out" -exportOptionsPlist "$plist" \
-  -authenticationKeyPath "$key" -authenticationKeyID "$CRED_KEY_ID" -authenticationKeyIssuerID "$CRED_ISSUER_ID"
+  "${auth[@]}"
 echo "CRED $build uploaded to Apple"
 node Release/status.mjs "$key" "$bundle" "$build" || echo "::warning::Upload finished. Verify processing in App Store Connect."
