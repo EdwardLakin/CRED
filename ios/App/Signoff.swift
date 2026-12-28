@@ -99,7 +99,7 @@ struct ApproveScreen: View {
     private func approve() {
         let drawing = pad.drawing
         guard !drawing.strokes.isEmpty, drawing.bounds.width > 8,
-              let ink = drawing.image(from: drawing.bounds.insetBy(dx: -4, dy: -4), scale: 2).pngData()
+              let ink = Report.signatureInk(drawing.image(from: drawing.bounds.insetBy(dx: -4, dy: -4), scale: 2)).pngData()
         else { failure = "Draw your signature before approving."; return }
         guard let approved = job.approvedCopy(inspector: name, ink: ink, confirmed: confirmed)
         else { failure = "Enter the inspector’s name and confirm approval."; return }

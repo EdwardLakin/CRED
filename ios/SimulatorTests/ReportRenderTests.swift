@@ -46,7 +46,7 @@ final class ReportRenderTests: XCTestCase {
         }
         let signed = try XCTUnwrap(job.approvedCopy(inspector: "Demo", ink: badge, confirmed: true))
         let first = try Report.export(signed, archive: archive, signing: true)
-        defer { try? FileManager.default.removeItem(at: first) }
+        defer { Report.discardExport(first) }
         let pdf = try XCTUnwrap(PDFDocument(url: first))
         XCTAssertGreaterThan(pdf.pageCount, 10)
         let pages = try (0..<pdf.pageCount).map { try XCTUnwrap(pdf.page(at: $0)?.string) }
@@ -54,9 +54,52 @@ final class ReportRenderTests: XCTestCase {
         XCTAssertTrue(pages.joined().contains("ENDNOTE"))
         XCTAssertTrue(pages.last?.contains("INSPECTOR APPROVAL") == true)
         let second = try Report.export(signed, archive: archive)
-        defer { try? FileManager.default.removeItem(at: second) }
+        defer { Report.discardExport(second) }
         XCTAssertEqual(try Data(contentsOf: first), try Data(contentsOf: second))
         try FileManager.default.removeItem(at: archive.photo(signed.findings[1].displayed(signed.findings[1].photoIDs[0])))
         XCTAssertThrowsError(try Report.render(signed, draft: false, archive: archive))
+    }
+}
+
+extension ReportRenderTests {
+    func testThreeIndependentPortraitFindingsAndDarkSignature() throws {
+        try archive.write([])
+        var job = Inspection(asset: "General Test", customer: "Test Customer", inspector: "Tester")
+        let portrait = try XCTUnwrap(fixture(CGSize(width: 720, height: 960)).jpegData(compressionQuality: 0.88))
+        for _ in 1...3 {
+            let id = UUID()
+            try portrait.write(to: archive.photo(id))
+            job.save(Finding(note: "Tool box", photoIDs: [id]))
+        }
+        // Simulate white PencilKit strokes on a transparent dark-mode canvas.
+        let stroke = UIGraphicsImageRenderer(size: CGSize(width: 140, height: 40)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 10, y: 16, width: 120, height: 8))
+        }
+        let bytes = try XCTUnwrap(stroke.pngData())
+        let signed = try XCTUnwrap(job.approvedCopy(inspector: "Tester", ink: bytes, confirmed: true))
+        let url = try Report.export(signed, archive: archive, signing: true)
+        defer { Report.discardExport(url) }
+        XCTAssertEqual(url.lastPathComponent, job.exportFilename)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let text = try XCTUnwrap(page.string)
+        for i in 1...3 { XCTAssertTrue(text.contains("Finding \(i)")) }
+        XCTAssertEqual(text.components(separatedBy: "Tool box").count, 4)
+        XCTAssertTrue(text.contains("INSPECTOR APPROVAL"))
+        let ref = try XCTUnwrap(page.pageRef)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8,
+                                             bytesPerRow: 612, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 612, height: 792))
+        context.drawPDFPage(ref)
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var dark = 0
+        for y in 640..<703 {
+            for x in 370..<570 where pixels[612*y+x] < 90 { dark += 1 }
+        }
+        XCTAssertGreaterThan(dark, 300)
     }
 }

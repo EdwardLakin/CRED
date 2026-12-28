@@ -145,7 +145,7 @@ struct Workspace: View {
         try archive.checkFiles(next)
         try archive.write(copy)
         jobs = copy
-        if let pdf { try? FileManager.default.removeItem(at: pdf) }
+        if let pdf { Report.discardExport(pdf) }
         pdf = nil
     }
 
@@ -325,7 +325,7 @@ struct Workspace: View {
                 case .capture: command.stop(); dismiss()
                 case .review: screen = .capture
                 case .export where openedFromDashboard:
-                    if let pdf { try? FileManager.default.removeItem(at: pdf) }
+                    if let pdf { Report.discardExport(pdf) }
                     dismiss()
                 case .approve, .export: screen = .review
                 }
@@ -370,7 +370,7 @@ struct Workspace: View {
         .onDisappear { interruption.cancel(); command.stop() }
         .onChange(of: screen) { old, new in
             if old == .export && new != .export, let file = pdf {
-                try? FileManager.default.removeItem(at: file)
+                Report.discardExport(file)
                 pdf = nil
             }
         }
@@ -475,7 +475,7 @@ struct Workspace: View {
             command.stop()
             try archive.checkFiles(job)
             let file = try Report.export(job, archive: archive)
-            if let pdf { try? FileManager.default.removeItem(at: pdf) }
+            if let pdf { Report.discardExport(pdf) }
             pdf = file
             openedFromDashboard = fromDashboard
             screen = .export
@@ -487,7 +487,7 @@ struct Workspace: View {
         try archive.checkFiles(next)
         let output = try Report.export(next, archive: archive, signing: true)
         do { try commit(next) } catch {
-            try? FileManager.default.removeItem(at: output)
+            Report.discardExport(output)
             if let id = next.signature?.copyID { try? FileManager.default.removeItem(at: archive.signedPDF(id)) }
             throw error
         }

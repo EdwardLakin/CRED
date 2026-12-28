@@ -89,3 +89,27 @@ extension FieldReliabilityTests {
         }
     }
 }
+
+extension FieldReliabilityTests {
+    func testApprovalTravelsWithFinalFinding() {
+        let row = ReportLayout.single.height(noteHeight: 16)
+        let reserve = ReportLayout.approvalHeight(nameHeight: 17)
+        XCTAssertFalse(ReportLayout.breakBeforeItem(y: 155 + 2 * row, height: row, approval: reserve))
+        XCTAssertTrue(ReportLayout.breakBeforeItem(y: 520, height: row, approval: reserve))
+        XCTAssertFalse(ReportLayout.breakBeforeItem(y: 520, height: row, approval: 0))
+        XCTAssertFalse(ReportLayout.breakBeforeItem(y: 155, height: 620, approval: reserve))
+        XCTAssertFalse(ReportLayout.breakBeforeItem(y: 175, height: 550, approval: reserve))
+    }
+
+    func testExportName() throws {
+        var job = Inspection(asset: "General Test", customer: "Test Customer", inspector: "Tester")
+        job.date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 12)))
+        XCTAssertEqual(job.exportFilename, "General Test – December 28, 2026.pdf")
+        job.asset = "../Vehicle: 305 / West"
+        XCTAssertEqual(job.exportFilename, "Vehicle 305 West – December 28, 2026.pdf")
+        job.asset = String(repeating: "🚙", count: 150)
+        XCTAssertLessThan(job.exportFilename.utf8.count, 255)
+        job.asset = "... /"
+        XCTAssertTrue(job.exportFilename.hasPrefix("CRED " + job.reportNumber))
+    }
+}

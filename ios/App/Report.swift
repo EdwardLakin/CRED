@@ -14,9 +14,23 @@ enum Report {
         }
     }
 
+    static func discardExport(_ file: URL) {
+        let parent = file.deletingLastPathComponent()
+        guard parent.lastPathComponent.hasPrefix("CRED-export-"),
+              parent.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: parent)
+    }
+
+    static func signatureInk(_ image: UIImage) -> UIImage {
+        // PencilKit produces a transparent image. Keep its stroke coverage and use fixed dark ink.
+        image.withTintColor(UIColor(red: 0.045, green: 0.105, blue: 0.19, alpha: 1), renderingMode: .alwaysOriginal)
+    }
+
     static func export(_ job: Inspection, archive: Archive, signing: Bool = false) throws -> URL {
         guard job.reviewed && job.reviewable && job.signature != nil else { throw Failure.draft }
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("CRED-\(UUID().uuidString).pdf")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CRED-export-" + UUID().uuidString, isDirectory: true)
+        let output = folder.appendingPathComponent(job.exportFilename)
         let data: Data
         if let id = job.signature?.copyID {
             let saved = archive.signedPDF(id)
@@ -34,7 +48,9 @@ enum Report {
         } else { data = try render(job, draft: false, archive: archive) }
         guard let document = PDFDocument(data: data), document.pageCount > 0,
               document.page(at: document.pageCount - 1) != nil else { throw Failure.invalid }
-        try data.write(to: output, options: [.atomic, .completeFileProtection])
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        do { try data.write(to: output, options: [.atomic, .completeFileProtection]) }
+        catch { discardExport(output); throw error }
         return output
     }
 
@@ -149,7 +165,10 @@ enum Report {
                         draw(image, in: rect)
                     }
                 }
+                let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
                 for (index, item) in job.findings.enumerated() {
+                    let reserve = job.signature != nil && index == job.findings.count - 1
+                        ? ReportLayout.approvalHeight(nameHeight: nameHeight) : 0
                     let title = item.step != nil || item.isForm == true || item.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? item.displayTitle : "Finding \(index + 1)"
                     let heading = title + (item.severity.map { "   ·   " + $0.rawValue.capitalized } ?? "")
@@ -162,14 +181,14 @@ enum Report {
                         font: .boldSystemFont(ofSize: 16)), noteHeight: noteHeight)
                     let block = layout.height(noteHeight: noteHeight)
                     if layout != .flowing {
-                        if y + block > 734 { begin() }
+                        if ReportLayout.breakBeforeItem(y: y, height: block, approval: reserve) { begin() }
                         let single = layout == .single
                         let x: CGFloat = single ? 243 : 36
-                        let top = y + (single ? 26 : 11)
+                        let top = y + (single ? 20 : 11)
                         label(ordinal, x, top, 29, 15, blue, bold: true)
                         label(heading, x + 32, top, 300, 16, ink, bold: true)
                         if single {
-                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 16, width: 185, height: 132))
+                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 8, width: 195, height: 142))
                             label(stamp, x, top + 25, 330, 10, muted)
                         } else {
                             label(stamp, 374, top + 4, 202, 10, muted, right: true)
@@ -177,14 +196,22 @@ enum Report {
                             photo(item.photoIDs[1], item: item, in: CGRect(x: 395, y: y + 41, width: 181, height: 113))
                             photo(item.photoIDs[2], item: item, in: CGRect(x: 395, y: y + 163, width: 181, height: 113))
                         }
-                        let rect = CGRect(x: x, y: y + (single ? 75 : 284), width: noteWidth, height: noteHeight + 4)
+                        let rect = CGRect(x: x, y: y + (single ? 69 : 284), width: noteWidth, height: noteHeight + 4)
                         (item.note as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading],
                             attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
                         y += block
                     } else {
                         let rows = item.reportRows
                         if item.isForm == true && y > 155 { begin() }
-                        if y + 78 + CGFloat(rows.first?.height ?? 0) > 734 && y > 155 { begin() }
+                        let headingHeight = height(ordinal + "   " + heading, width: 540, font: .boldSystemFont(ofSize: 16))
+                        let stampHeight = height(stamp, width: 540, font: .systemFont(ofSize: 13))
+                        let header = 8 + headingHeight + 12 + stampHeight + 12
+                        let photos = rows.reduce(CGFloat.zero) { $0 + (item.isForm == true ? 490 : CGFloat($1.height)) + 12 }
+                        let note = item.note.isEmpty ? 0 : height(item.note, width: 540, font: .systemFont(ofSize: 13)) + 12
+                        let total = header + photos + note
+                        let minimum = header + CGFloat(rows.first?.height ?? 0)
+                        if ReportLayout.breakBeforeItem(y: y, height: total <= 579 ? total : minimum,
+                                                        approval: total <= 579 ? reserve : 0) { begin() }
                         y += 8
                         paragraph(ordinal + "   " + heading, bold: true)
                         paragraph(stamp)
@@ -208,10 +235,9 @@ enum Report {
                 }
                 if let signature = job.signature {
                     guard let image = UIImage(data: signature.image) else { missing = true; return }
-                    let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
                     if y + ReportLayout.approvalHeight(nameHeight: nameHeight) > 734 { begin() }
                     label("INSPECTOR APPROVAL", 36, y + 16, 320, 10, blue, bold: true)
-                    draw(image, in: CGRect(x: 370, y: y + 10, width: 200, height: 64))
+                    draw(signatureInk(image), in: CGRect(x: 370, y: y + 10, width: 200, height: 64))
                     if nameHeight <= 36 {
                         (job.inspector as NSString).draw(in: CGRect(x: 36, y: y + 34, width: 319, height: nameHeight + 3),
                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: ink])
