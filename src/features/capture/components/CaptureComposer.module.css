@@ -656,3 +656,34 @@
 .thumbnailTile[data-selected="true"]:not(:only-child) { border-color: var(--primary); }
 .thumbnailTile:only-child[data-selected="true"] { flex-basis: 100%; display: flex; justify-content: space-between; }
 .thumbnailControl[hidden] { display: none; }
+.inkDialog {
+  width: min(94vw, 750px);
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  color: inherit;
+  background: var(--panel, white);
+  margin: auto;
+}
+.inkDialog::backdrop { background: rgb(7 20 36 / 75%); }
+.inkTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.inkTools button {
+  color: var(--primary);
+  padding: 6px 10px;
+  min-height: 44px;
+  background: var(--surface-muted);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.inkTools button[aria-pressed="true"] { border-color: currentColor; }
+.inkTools button:disabled { opacity: .6; cursor: default; }
+.inkPhoto { width: fit-content; max-width: 100%; position: relative; margin: 12px auto; }
+.inkPhoto img { display: block; width: auto; height: auto; max-width: 100%; max-height: 60dvh; }
+.inkPhoto svg { position: absolute; inset: 0; height: 100%; width: 100%; touch-action: none; }

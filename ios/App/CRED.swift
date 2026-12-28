@@ -399,19 +399,10 @@ struct Editor: View {
                         }
                     }
                 } footer: { Text("Try “Severity high, oil leaking at the pump.” Check the text and rating before saving.") }
-                Section("Observation") {
-                    TextField("Describe the condition", text: $item.note, axis: .vertical).lineLimit(3...12)
-                    Picker("Severity", selection: $item.severity) {
-                        Text("Unrated").tag(nil as Severity?)
-                        ForEach(Severity.allCases, id: \.self) { value in
-                            Text(value.rawValue.capitalized).tag(Optional(value))
-                        }
-                    }
-                }
-                Section("Evidence") {
+                Section("Photos") {
                     PhotoEditor(item: $item, added: $added)
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button("Take photo", systemImage: "camera") {
+                        Button(item.photoIDs.isEmpty ? "Take photo" : "Add photo", systemImage: "camera") {
                             Task {
                                 if await AVCaptureDevice.requestAccess(for: .video) { camera = true }
                                 else { failure = "Allow camera access in Settings or choose a photo." }
@@ -421,6 +412,15 @@ struct Editor: View {
                     PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered, matching: .images) { Label("Choose photos", systemImage: "photo") }
                     if loading { ProgressView() }
                 }.disabled(voice.recording || loading)
+                Section("Item note") {
+                    TextField("Describe the condition", text: $item.note, axis: .vertical).lineLimit(3...12)
+                    Picker("Severity", selection: $item.severity) {
+                        Text("Unrated").tag(nil as Severity?)
+                        ForEach(Severity.allCases, id: \.self) { value in
+                            Text(value.rawValue.capitalized).tag(Optional(value))
+                        }
+                    }
+                }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
             }
             .navigationTitle(item.step?.rawValue ?? "Finding")

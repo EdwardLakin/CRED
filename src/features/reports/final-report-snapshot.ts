@@ -20,6 +20,7 @@ export type FinalReportMedia = Readonly<{
   kind: FinalReportMediaKind;
   label: string;
   capturedAt: string | null;
+  captureLabel?: string;
 }>;
 
 export type FinalReportItem = Readonly<{
@@ -178,6 +179,7 @@ export function buildFinalReportSnapshot(
       kind: entry.kind,
       label: cleanFinalReportText(entry.label) || "Supporting item",
       capturedAt: entry.capturedAt,
+      captureLabel: entry.captureLabel,
     });
   }
 

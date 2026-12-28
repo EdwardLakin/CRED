@@ -46,3 +46,23 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(f.requiredFiles, [third])
     }
 }
+
+extension CaptureTests {
+    func testLayoutsAndTimestamps() {
+        for count in 0...55 {
+            let ids = (0..<count).map { _ in UUID() }
+            let rows = PhotoRow.layout(ids)
+            XCTAssertEqual(rows.flatMap(\.ids), ids)
+            XCTAssertTrue(rows.allSatisfy { (1...2).contains($0.ids.count) })
+            if count == 3 { XCTAssertEqual(rows.map { $0.ids.count }, [1, 2]) }
+            if count == 4 { XCTAssertEqual(rows.map { $0.ids.count }, [2, 2]) }
+        }
+        var job = Inspection(asset: "123", customer: "", inspector: "Tester")
+        job.save(Finding(note: "Wear"))
+        var saved = job.findings[0]
+        XCTAssertNotNil(saved.recordedAt)
+        saved.note = "Wear at seam"
+        job.save(saved)
+        XCTAssertEqual(job.findings[0].recordedAt, saved.recordedAt)
+    }
+}

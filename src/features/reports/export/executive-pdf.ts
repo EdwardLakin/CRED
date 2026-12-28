@@ -145,10 +145,8 @@ function drawImage(
   height: number,
   border: string,
 ) {
-  doc
-    .roundedRect(x, y, width, height, 7)
-    .fillAndStroke("#F5F7FA", border);
   if (!asset) {
+    doc.roundedRect(x, y, width, height, 7).fillAndStroke("#F5F7FA", border);
     doc
       .font("Helvetica")
       .fontSize(8)
@@ -160,8 +158,8 @@ function drawImage(
     return;
   }
   try {
-    doc.image(asset, x + 4, y + 4, {
-      fit: [width - 8, height - 8],
+    doc.image(asset, x, y, {
+      fit: [width, height],
       align: "center",
       valign: "center",
     });
@@ -188,86 +186,46 @@ function getPrimaryMediaHeight(style: ExecutivePdfStyle | undefined) {
         : 190;
 }
 
+export function photoRows(mediaIds: readonly string[], height: number) {
+  const rows: { ids: readonly string[]; height: number }[] = [];
+  if (mediaIds.length === 1) return [{ ids: mediaIds, height }];
+  const three = mediaIds.length === 3;
+  if (three) rows.push({ ids: mediaIds.slice(0, 1), height: Math.round(height * 1.42) });
+  for (let i = three ? 1 : 0; i < mediaIds.length; i += 2) {
+    rows.push({ ids: mediaIds.slice(i, i + 2), height: Math.min(height, three ? 180 : 200) });
+  }
+  return rows;
+}
+
 function drawItemMedia(
   doc: PDFKit.PDFDocument,
-  mediaIds: readonly string[],
+  rows: ReturnType<typeof photoRows>,
   assets: ExecutivePdfAssets,
   border: string,
-  style: ExecutivePdfStyle | undefined,
+  heading: string,
+  labels: ReadonlyMap<string, string>,
 ) {
-  if (!mediaIds.length) return;
-  const size = style?.evidenceImageSize ?? "standard";
-  const height = getPrimaryMediaHeight(style);
-  const gridStyle = [
-    "two_column_photo_grid",
-    "insurance_photo_grid",
-    "photo_grid",
-  ].includes(style?.evidenceStyle ?? "");
-  if (gridStyle) {
-    const gap = 10;
-    const width = (CONTENT_WIDTH - gap) / 2;
-    const cellHeight = Math.min(height, 180);
-    for (let index = 0; index < mediaIds.length; index += 2) {
-      ensureSpace(doc, cellHeight + gap);
-      const rowY = doc.y;
-      mediaIds.slice(index, index + 2).forEach((id, column) => {
-        drawImage(
-          doc,
-          assets.media?.[id],
-          MARGIN_X + column * (width + gap),
-          rowY,
-          width,
-          cellHeight,
-          border,
-        );
-      });
-      doc.y = rowY + cellHeight + gap;
+  const gap = 12;
+  for (const row of rows) {
+    const hasLabels = row.ids.some(id => labels.has(id));
+    const rowHeight = row.height + (hasLabels ? 17 : 0) + gap;
+    if (doc.y + rowHeight > CONTENT_BOTTOM) {
+      doc.addPage();
+      doc.font("Helvetica-Bold").fontSize(10).fillColor("#334155")
+        .text(heading + "  /  continued", MARGIN_X, doc.y, { width: CONTENT_WIDTH, height: 26, ellipsis: true });
+      doc.y += 10;
     }
-    doc.y += 4;
-    return;
+    const top = doc.y;
+    const width = row.ids.length === 1 ? CONTENT_WIDTH : (CONTENT_WIDTH - gap) / 2;
+    row.ids.forEach((id, column) => {
+      const x = MARGIN_X + column * (width + gap);
+      drawImage(doc, assets.media?.[id], x, top, width, row.height, border);
+      const label = labels.get(id);
+      if (label) doc.font("Helvetica").fontSize(8).fillColor("#52667D")
+        .text(label, x, top + row.height + 4, { width, align: "center", lineBreak: false });
+    });
+    doc.y = top + rowHeight;
   }
-
-  ensureSpace(doc, height + 14);
-  const primaryY = doc.y;
-  const primaryWidth = Math.min(
-    CONTENT_WIDTH,
-    mediaIds.length === 1 && size === "compact" ? 360 : CONTENT_WIDTH,
-  );
-  drawImage(
-    doc,
-    assets.media?.[mediaIds[0]],
-    MARGIN_X,
-    primaryY,
-    primaryWidth,
-    height,
-    border,
-  );
-  doc.y = primaryY + height + 10;
-
-  const remaining = mediaIds.slice(1);
-  if (remaining.length) {
-    const gap = 10;
-    const thumbWidth = (CONTENT_WIDTH - gap) / 2;
-    const thumbHeight =
-      size === "compact" ? 96 : size === "large" ? 145 : size === "full_width" ? 155 : 118;
-    for (let index = 0; index < remaining.length; index += 2) {
-      ensureSpace(doc, thumbHeight + gap);
-      const rowY = doc.y;
-      remaining.slice(index, index + 2).forEach((id, column) => {
-        drawImage(
-          doc,
-          assets.media?.[id],
-          MARGIN_X + column * (thumbWidth + gap),
-          rowY,
-          thumbWidth,
-          thumbHeight,
-          border,
-        );
-      });
-      doc.y = rowY + thumbHeight + gap;
-    }
-  }
-  doc.y += 4;
 }
 
 function drawCompactOpening(
@@ -310,7 +268,7 @@ function drawCompactOpening(
       characterSpacing: 1,
     });
   doc
-    .font("Times-Bold")
+    .font("Helvetica-Bold")
     .fontSize(24)
     .fillColor("#172033")
     .text(snapshot.reportTitle, MARGIN_X, 137, { width: CONTENT_WIDTH });
@@ -327,7 +285,7 @@ function drawCompactOpening(
   ensureSpace(doc, 98);
   const summaryHeight = Math.max(
     80,
-    doc.heightOfString(snapshot.summary, {
+    doc.font("Helvetica").fontSize(11).heightOfString(snapshot.summary, {
       width: CONTENT_WIDTH - 32,
       lineGap: 3,
     }) + 42,
@@ -413,7 +371,7 @@ function drawCover(
     });
   if (style?.showCoverTitle !== false) {
     doc
-      .font("Times-Bold")
+      .font("Helvetica-Bold")
       .fontSize(31)
       .fillColor("#111827")
       .text(snapshot.reportTitle, MARGIN_X, 158, {
@@ -444,7 +402,7 @@ function drawCover(
   const summaryY = Math.max(doc.y + 8, 356);
   const summaryHeight = Math.max(
     128,
-    doc.heightOfString(snapshot.summary, {
+    doc.font("Helvetica").fontSize(11).heightOfString(snapshot.summary, {
       width: CONTENT_WIDTH - 36,
       lineGap: 4,
     }) + 58,
@@ -487,7 +445,7 @@ function drawCover(
     const x = MARGIN_X + index * (metricWidth + 9);
     doc.roundedRect(x, metricsY, metricWidth, 62, 8).strokeColor(border).stroke();
     doc
-      .font("Times-Bold")
+      .font("Helvetica-Bold")
       .fontSize(20)
       .fillColor(accent)
       .text(value, x + 12, metricsY + 10, { width: metricWidth - 24 });
@@ -524,8 +482,18 @@ function drawItems(
   const style = getExecutiveStyle(branding);
   if (startOnNewPage) doc.addPage();
   sectionHeading(doc, "Documented Items", primary);
+  const times = new Map(snapshot.media.map(media => [media.id, media.captureLabel]));
   snapshot.items.forEach((item, index) => {
-    doc.font("Times-Bold").fontSize(17);
+    const rows = photoRows(item.mediaIds, getPrimaryMediaHeight(style));
+    const labels = new Map<string, string>();
+    item.mediaIds.forEach((id, i) => {
+      const parts = [
+        item.mediaIds.length > 1 && style?.captions !== false ? "Photo " + (i + 1) : "",
+        style?.timestamps !== false ? times.get(id) : "",
+      ].filter(Boolean);
+      if (parts.length) labels.set(id, parts.join("  ·  "));
+    });
+    doc.font("Helvetica-Bold").fontSize(17);
     const titleHeight = doc.heightOfString(item.title, { width: CONTENT_WIDTH });
     let descriptionHeight = 0;
     if (item.description) {
@@ -540,7 +508,10 @@ function drawItems(
     const minimumTogether = item.mediaIds.length
       ? introHeight + getPrimaryMediaHeight(style) + 14
       : Math.max(98, introHeight);
-    ensureSpace(doc, Math.min(minimumTogether, CONTENT_BOTTOM - 56));
+    const groupHeight = introHeight + rows.reduce((sum, row) => sum + row.height + 29, 0) + 18;
+    const reserve = rows.length && groupHeight <= CONTENT_BOTTOM - 56
+      ? groupHeight : Math.max(minimumTogether, introHeight + (rows[0]?.height ?? 0) + 30);
+    ensureSpace(doc, Math.min(reserve, CONTENT_BOTTOM - 56));
     const startY = doc.y;
     if (style?.evidenceNumbering !== false) {
       doc
@@ -551,7 +522,7 @@ function drawItems(
           characterSpacing: 1,
         });
     }
-    const topRight = [item.severity ? `${item.severity} severity` : null, item.category]
+    const topRight = [item.severity ? `${item.severity} severity` : null, /^documented item$/i.test(item.category ?? "") ? null : item.category]
       .filter(Boolean)
       .join("  ·  ");
     if (topRight) {
@@ -566,7 +537,7 @@ function drawItems(
         });
     }
     doc
-      .font("Times-Bold")
+      .font("Helvetica-Bold")
       .fontSize(17)
       .fillColor("#172033")
       .text(item.title, MARGIN_X, startY + 18, { width: CONTENT_WIDTH });
@@ -582,7 +553,7 @@ function drawItems(
         });
       doc.moveDown(0.7);
     }
-    drawItemMedia(doc, item.mediaIds, assets, border, style);
+    drawItemMedia(doc, rows, assets, border, item.title, labels);
     drawDetailRows(
       doc,
       item.details.filter(
@@ -660,7 +631,7 @@ function drawDocuments(
         characterSpacing: 0.8,
       });
     doc
-      .font("Times-Bold")
+      .font("Helvetica-Bold")
       .fontSize(14)
       .fillColor("#172033")
       .text(document.title, copyX, y + 17, { width: copyWidth });
@@ -757,7 +728,7 @@ function addPageFurniture(
     branding.footer_text?.trim() ||
     (branding.show_confidentiality_note || style?.showConfidentialityLabel
       ? "Confidential"
-      : "");
+      : style?.showGeneratedByCred ? "CRED" : "");
   const range = doc.bufferedPageRange();
   for (let pageIndex = range.start; pageIndex < range.start + range.count; pageIndex += 1) {
     doc.switchToPage(pageIndex);

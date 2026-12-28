@@ -1,3 +1,4 @@
+import { PhotoMarkup } from "./PhotoMarkup";
 import Link from "next/link";
 
 import { DeleteEvidenceButton } from "@/features/capture/components/DeleteEvidenceButton";
@@ -258,6 +259,10 @@ export function RecentCapturesList({
                         Download original
                       </a>
                     ) : null}
+                    {item.kind === "observation" && item.captures.filter(captureIsImage).map((photo, i, photos) =>
+                      <PhotoMarkup key={photo.id} id={photo.id} session={sessionId}
+                        marked={photo.thumbnail_path?.includes("/markup-")} label={photos.length > 1 ? `Markup photo ${i + 1}` : "Markup"} />
+                    )}
                     <DeleteEvidenceButton
                       captureId={item.captures[0].id}
                       documentationItemId={item.documentationItemId}

@@ -134,7 +134,7 @@ export async function GET(request: Request, { params }: RouteContext) {
 
     const { data: capture, error: captureError } = await supabase
       .from("capture_items")
-      .select("id, documentation_session_id, organization_id, storage_path, include_in_report, deleted_at, media_kind, type")
+      .select("id, documentation_session_id, organization_id, storage_path, thumbnail_path, include_in_report, deleted_at, media_kind, type")
       .eq("id", captureId)
       .eq("documentation_session_id", id)
       .eq("organization_id", organizationId)
@@ -184,9 +184,12 @@ export async function GET(request: Request, { params }: RouteContext) {
       });
     }
 
+    const inlinePath = capture.thumbnail_path?.startsWith(
+      `organizations/${capture.organization_id}/sessions/${id}/captures/markup-${capture.id}-`
+    ) ? capture.thumbnail_path : capture.storage_path;
     const { data, error } = await supabase.storage
       .from(CAPTURE_BUCKET)
-      .download(capture.storage_path);
+      .download(inlinePath);
 
     if (!data || error) {
       console.warn("[report-media-capture-inline-download]", {
@@ -199,11 +202,11 @@ export async function GET(request: Request, { params }: RouteContext) {
     }
 
     const filename = getSafeDownloadFilename(
-      capture.storage_path,
+      inlinePath,
       capture.id,
     );
     const contentType = getInlineContentType(
-      capture.storage_path,
+      inlinePath,
       data.type,
     );
 

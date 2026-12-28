@@ -9,6 +9,7 @@ struct Finding: Codable, Identifiable, Equatable {
     var note = ""
     var severity: Severity?
     var photoIDs: [UUID] = []
+    var recordedAt: Date? = Date()
     var markedCopies: [UUID: UUID]?
     var transcript: String?
     var step: Step?
@@ -61,9 +62,10 @@ struct Inspection: Codable, Identifiable, Equatable {
         guard finding.hasEvidence else { return }
         reviewed = false
         signature = nil
+        var finding = finding
         if let index = findings.firstIndex(where: { $0.id == finding.id }) {
             findings[index] = finding
-        } else { findings.append(finding) }
+        } else { finding.recordedAt = finding.recordedAt ?? Date(); findings.append(finding) }
     }
 }
 

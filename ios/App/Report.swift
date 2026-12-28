@@ -24,8 +24,11 @@ enum Report {
                 number += 1
                 UIColor(red: 0.06, green: 0.16, blue: 0.30, alpha: 1).setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 612, height: 62))
-                ("CRED    /    INSPECTION REPORT                                      \(number)" as NSString)
+                let business = job.inspector.isEmpty ? "Inspection report" : job.inspector
+                (String(business.prefix(48)) as NSString)
                     .draw(at: CGPoint(x: 36, y: 21), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 15), .foregroundColor: UIColor.white])
+                ("CRED    /    \(number)" as NSString).draw(at: CGPoint(x: 502, y: 764),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.darkGray])
                 y = 86
             }
             func paragraph(_ text: String, bold: Bool = false) {
@@ -56,18 +59,36 @@ enum Report {
             paragraph([job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "   /   "))
             for (index, item) in job.findings.enumerated() {
                 let title = item.step?.rawValue ?? "Finding \(index + 1)"
-                if y > 650 { begin() }
+                let rows = PhotoRow.layout(item.photoIDs)
+                let noteHeight = (item.note as NSString).boundingRect(
+                    with: CGSize(width: 540, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: UIFont.systemFont(ofSize: 13)], context: nil).height
+                let intro = 82 + ceil(noteHeight)
+                let total = intro + CGFloat(rows.reduce(0) { $0 + $1.height + 18 })
+                let reserve = total <= 664 ? total : min(664, intro + CGFloat(rows.first?.height ?? 0))
+                if y + reserve > 750 { begin() }
                 paragraph(title + (item.severity.map { "    ·    " + $0.rawValue.capitalized } ?? ""), bold: true)
+                if let date = item.recordedAt { paragraph(date.formatted()) }
                 paragraph(item.note)
-                for id in item.photoIDs {
-                    autoreleasepool {
-                        guard let image = UIImage(contentsOfFile: archive.photo(item.displayed(id)).path) else { missing = true; return }
-                        let scale = min(540 / image.size.width, 290 / image.size.height)
-                        let height = image.size.height * scale
-                        if y + height > 750 { begin(); paragraph(title + "    /    Evidence", bold: true) }
-                        image.draw(in: CGRect(x: 36, y: y, width: image.size.width * scale, height: height))
-                        y += height + 18
+                for row in rows {
+                    let height = CGFloat(row.height)
+                    let width: CGFloat = row.ids.count == 1 ? 540 : 264
+                    if y + height > 750 { begin(); paragraph(title + "    /    Continued", bold: true) }
+                    for (column, id) in row.ids.enumerated() {
+                        autoreleasepool {
+                            guard let image = UIImage(contentsOfFile: archive.photo(item.displayed(id)).path) else {
+                                missing = true
+                                return
+                            }
+                            let scale = min(width / image.size.width, height / image.size.height)
+                            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                            let x = 36 + CGFloat(column) * (width + 12) + (width - size.width) / 2
+                            image.draw(in: CGRect(x: x, y: y + (height - size.height) / 2,
+                                                 width: size.width, height: size.height))
+                        }
                     }
+                    y += height + 18
                 }
             }
             if let signature = job.signature {

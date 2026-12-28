@@ -26,7 +26,7 @@ test('documented item pagination measures the item copy before reserving the fir
   assert.match(source, /const introHeight = 18 \+ titleHeight \+ 7 \+ descriptionHeight/)
   assert.match(source, /const minimumTogether = item\.mediaIds\.length/)
   assert.match(source, /introHeight \+ getPrimaryMediaHeight\(style\) \+ 14/)
-  assert.match(source, /ensureSpace\(doc, Math\.min\(minimumTogether/)
+  assert.match(source, /ensureSpace\(doc, Math\.min\(reserve/)
 })
 
 test('report completion details render inside the completion card padding', () => {

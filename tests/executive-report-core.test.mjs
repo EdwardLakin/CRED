@@ -253,11 +253,25 @@ test("photographed forms are classified before image containers", () => {
   assert.match(classifier, /if \(isTrueReferenceDocument\(capture\)\) return "document"/);
 });
 
-test("executive PDF renders every photo attached to an item", () => {
-  assert.doesNotMatch(rendererSource, /mediaIds\.slice\(0,\s*[45]\)/);
-  assert.match(rendererSource, /for \(let index = 0; index < mediaIds\.length; index \+= 2\)/);
-  assert.match(rendererSource, /const remaining = mediaIds\.slice\(1\)/);
-  assert.match(rendererSource, /for \(let index = 0; index < remaining\.length; index \+= 2\)/);
+test("photo layouts preserve one primary, equal pairs, and every continuation image", async () => {
+  const modules = await loadReportModules();
+  try {
+    for (const count of [0, 1, 2, 3, 4, 5, 6, 7, 51]) {
+      const ids = Array.from({ length: count }, (_, i) => String(i));
+      const rows = modules.renderer.photoRows(ids, 190);
+      assert.deepEqual(rows.flatMap(row => row.ids), ids);
+      if (count === 3) {
+        assert.deepEqual(rows.map(row => row.ids.length), [1, 2]);
+        assert.ok(rows[0].height > rows[1].height);
+      } else {
+        assert.equal(rows.length, Math.ceil(count / 2));
+        assert.ok(rows.every(row => row.ids.length <= 2));
+      }
+      if (count === 1) assert.equal(rows[0].height, 190);
+    }
+  } finally {
+    rmSync(modules.directory, { recursive: true, force: true });
+  }
 });
 
 test("report bearer tokens cannot cross into deliverables or excluded captures", () => {

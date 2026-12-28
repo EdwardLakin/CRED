@@ -41,8 +41,7 @@ export function FinalNotesEditor({ defaultValue, editedByUser, includeInExport, 
           <p className="eyebrow">Closing section</p>
           <h2>Final summary / report notes</h2>
           <p className="muted">
-            Prints at the end of the report under this heading. The report
-            overview, which opens the report, is edited in Report details above.
+            Use this space for extra instructions or limitations. Generated notes stay out of the PDF until you select the option below and save.
           </p>
         </div>
       </summary>

@@ -650,6 +650,7 @@ export async function generateFinalNotesForSession(sessionId: string) {
     .update({
       final_notes: notes,
       final_notes_ai_generated: true,
+      include_final_notes_in_export: false,
       final_notes_updated_at: now,
       final_notes_edited_by_user: false,
       updated_at: now,

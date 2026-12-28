@@ -41,7 +41,7 @@ Do not use previous-session data, stale report_structure entries, unverified low
 Do not use image descriptions, image classifications, OCR from photos, or unverified extracted image fields. Images without technician-authored notes are source-index items only, not report findings.
 For generic item-only sessions, do not invent complaint, inspection, diagnostic steps, measurements, findings, faults, severity, or recommendations unless technician-authored content explicitly provides them. If there are no verified findings/recommendations, write a neutral item count plus technician notes/transcripts only. Do not say no technical issues or faults were identified unless the technician explicitly wrote that.
 Use Item, Items, Documentation, Source, or Sources as appropriate in customer-facing copy. Never use the word "evidence" in the returned notes.
-Keep it professional, copy/paste ready, and concise.`
+Use at most three short sentences. Do not repeat the item list or restate the opening summary. Do not infer causes or diagnoses. Keep it professional, copy/paste ready, and concise.`
 
 function getOpenAiApiKey() {
   return process.env.OPENAI_API_KEY?.trim() ?? ''

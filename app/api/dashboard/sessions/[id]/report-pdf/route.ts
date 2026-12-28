@@ -1202,13 +1202,14 @@ function getAllReviewEntries(
 }
 
 function dedupeReviewEntries(entries: NormalizedReviewEntry[]) {
-  const renderedIds = new Set<string>();
-  return entries.filter((entry) => {
-    const groupKey = getObservationGroupKey(entry.capture);
-    if (renderedIds.has(groupKey)) return false;
-    renderedIds.add(groupKey);
-    return true;
-  });
+  const groups = new Map<string, NormalizedReviewEntry>();
+  for (const entry of entries) {
+    const key = getObservationGroupKey(entry.capture);
+    const previous = groups.get(key);
+    if (!previous || (entry.capture.attachment_kind === "primary" &&
+        previous.capture.attachment_kind !== "primary")) groups.set(key, entry);
+  }
+  return Array.from(groups.values());
 }
 
 function getReferenceDocumentEntries(reviewDocument: NormalizedReviewDocument) {
@@ -1266,6 +1267,7 @@ function buildExecutiveSnapshot(params: {
     kind: toFinalReportMediaKind(capture),
     label: getCustomerFacingEvidenceTitle(capture, 0),
     capturedAt: capture.captured_at,
+    captureLabel: capture.captured_at ? formatDateTimeInTimeZone(capture.captured_at, params.timeZone) : undefined,
   }));
   const allCaptures = params.captureItems;
   const items: FinalReportItem[] = getDocumentedItemEntries(
@@ -1613,6 +1615,11 @@ function buildDocumentedObservationsHtml(
     const supportingImagesHtml = supportingImageAssets.length
       ? `<div class="supporting-evidence-panel"><div class="supporting-evidence-heading"><strong>Additional supporting photos</strong><span>${supportingImageAssets.length} photo${supportingImageAssets.length === 1 ? "" : "s"}</span></div><div class="supporting-export-grid" data-count="${supportingImageAssets.length}">${supportingImageAssets.map(({ capture: groupCapture, asset }) => `<div class="supporting-export-item">${renderExportImage(asset, getPrimaryEvidenceLabel(groupCapture), "Preview unavailable in this report. The original item remains saved.", getLightboxOptions(groupCapture.id))}</div>`).join("")}</div></div>`
       : "";
+    const grouped = groupImageAssets.length > 1 && Boolean(primaryImageAsset);
+    const photoPanel = grouped
+      ? `<div class="item-photo-layout" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${groupImageAssets.map(({capture: photo, asset}, i) =>
+        `<div style="min-width:0;break-inside:avoid;${groupImageAssets.length === 3 && i === 0 ? "grid-column:1/-1" : ""}">${renderExportImage(asset, getPrimaryEvidenceLabel(photo), "Photo unavailable",getLightboxOptions(photo.id))}</div>`
+      ).join("")}</div>` : supportingImagesHtml;
     const renderedText: string[] = [];
     const technicianNote = cleanCustomerFacingText(
       stripConfidenceText(getCustomerObservationText(capture)),
@@ -1647,7 +1654,7 @@ function buildDocumentedObservationsHtml(
     const detailsHtml = details.length
       ? `<div class="proof-block">${renderDefinitionRows(details.map((detail) => ({ label: detail.label, value: detail.value })))}</div>`
       : "";
-    return `<article class="finding-card observation-card"><div class="observation-main">${mediaHtml}<div class="finding-content observation-content"><div class="observation-heading"><span class="observation-number">Item ${String(index + 1).padStart(2, "0")}</span><span class="observation-kind">${escapeHtml(getObservationCategoryLabel(entry))}</span>${getItemSeverityLabel(entry.capture.severity) ? `<span class="observation-severity severity-${escapeHtml(String(entry.capture.severity))}">${escapeHtml(getItemSeverityLabel(entry.capture.severity) as string)} severity</span>` : ""}</div><h3>${escapeHtml(heading)}</h3>${technicianNote ? `<p>${escapeHtml(technicianNote)}</p>` : ""}${detailsHtml}${recommendations.length ? `<div class="proof-block"><h4>Recommended Action</h4><ul>${recommendations.map((value) => `<li>${escapeHtml(cleanCustomerFacingText(value))}</li>`).join("")}</ul></div>` : ""}</div></div>${supportingImagesHtml}</article>`;
+    return `<article class="finding-card observation-card"><div class="observation-main"${grouped ? ' style="display:block"' : ""}>${grouped ? "" : mediaHtml}<div class="finding-content observation-content"><div class="observation-heading"><span class="observation-number">Item ${String(index + 1).padStart(2, "0")}</span><span class="observation-kind">${escapeHtml(getObservationCategoryLabel(entry))}</span>${getItemSeverityLabel(entry.capture.severity) ? `<span class="observation-severity severity-${escapeHtml(String(entry.capture.severity))}">${escapeHtml(getItemSeverityLabel(entry.capture.severity) as string)} severity</span>` : ""}</div><h3>${escapeHtml(heading)}</h3>${technicianNote ? `<p>${escapeHtml(technicianNote)}</p>` : ""}${detailsHtml}${recommendations.length ? `<div class="proof-block"><h4>Recommended Action</h4><ul>${recommendations.map((value) => `<li>${escapeHtml(cleanCustomerFacingText(value))}</li>`).join("")}</ul></div>` : ""}</div></div>${photoPanel}</article>`;
   });
   const actionEntryCards = actionCards.map(
     (action, index) =>
@@ -3049,11 +3056,11 @@ export async function GET(_request: Request, { params }: RouteContext) {
     });
   }
 
-  const organizationName =
+  const organizationName = branding.display_name?.trim() || (
     isRecord(session.organizations) &&
     typeof session.organizations.name === "string"
       ? session.organizations.name
-      : "CRED";
+      : "CRED");
   const pdfDisposition = sharedAccess ? "inline" : "attachment";
   if (reportDraft && getDiagnosticProcedureInfo(reportDraft)) {
     const diagnosticInfo = getDiagnosticProcedureInfo(reportDraft);
@@ -3340,10 +3347,12 @@ export async function GET(_request: Request, { params }: RouteContext) {
     executiveSections.push({
       id: "source-index",
       title: "Source Index",
-      summary: "Optional source references for the reviewed report.",
+      summary: "",
       rows: appendixCaptureItems.map((capture, index) => ({
-        label: `Item ${String(index + 1).padStart(3, "0")}`,
-        value: `${getCustomerFacingEvidenceTitle(capture, index)} - ${formatDateTimeInTimeZone(capture.captured_at, timeZone)}`,
+        label: `Source ${String(index + 1).padStart(2, "0")}`,
+        value: [getCustomerFacingEvidenceTitle(capture, index),
+          branding.report_style?.timestamps !== false && capture.captured_at
+            ? formatDateTimeInTimeZone(capture.captured_at, timeZone) : null].filter(Boolean).join(" - "),
       })),
     });
   }

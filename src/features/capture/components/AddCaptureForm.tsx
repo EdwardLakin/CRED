@@ -1,6 +1,7 @@
 "use client";
 
 import { orderPhotos } from "../photo-order";
+import { PhotoMarkup } from "./PhotoMarkup";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -548,6 +549,20 @@ export function AddCaptureForm({
   const failedFiles = selectedFiles.filter(
     (file) => file.status === "failed" || file.status === "metadata_recovery",
   );
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  useEffect(() => {
+    function update(event: Event) {
+      const {id, revision, marked} = (event as CustomEvent<{id: string; revision: string; marked: boolean}>).detail;
+      setEdits(current => ({...current, [id]: marked ? revision : ""}));
+    }
+    window.addEventListener("cred-photo-updated", update);
+    return () => window.removeEventListener("cred-photo-updated", update);
+  }, []);
+  function photoSrc(file: SelectedEvidenceFile) {
+    return file.captureItemId && edits[file.captureItemId]
+      ? `/api/dashboard/sessions/${sessionId}/evidence/${file.captureItemId}/media?v=${edits[file.captureItemId]}`
+      : file.previewUrl;
+  }
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const photoMode = composerSourceKind === "observation" && selectedFiles.every(f => f.type.startsWith("image/"));
   const focused = selectedFiles.find(f => f.id === focusedId) ?? selectedFiles[0];
@@ -2376,7 +2391,7 @@ export function AddCaptureForm({
               <p>
                 {composerSourceKind === "document"
                   ? "This will stay separate from documented items."
-                  : "Every photo in this strip belongs to the same item."}
+                  : "One note covers all photos in this item."}
               </p>
             </div>
             <span className={styles.countBadge}>{selectedFileCountLabel}</span>
@@ -2384,7 +2399,14 @@ export function AddCaptureForm({
 
           {photoMode && focused && (
             <div className={styles.mainPhoto}>
-              <Image src={focused.previewUrl} alt="Selected item photo" fill sizes="(max-width: 600px) 90vw, 600px" unoptimized />
+              <Image src={photoSrc(focused)} alt="Selected item photo" fill sizes="(max-width: 600px) 90vw, 600px" unoptimized />
+            </div>
+          )}
+          {photoMode && focused && (
+            <div className={styles.inkTools}>
+              <button type="button" disabled={isSaving} onClick={openCameraPicker}>+ Add photo</button>
+              <button type="button" disabled={isSaving} onClick={openGalleryPicker}>Library</button>
+              <PhotoMarkup key={focused.id} id={focused.captureItemId} session={sessionId} marked={Boolean(focused.captureItemId && edits[focused.captureItemId])} />
             </div>
           )}
           <div className={styles.thumbnailStrip} aria-label="Selected files">
@@ -2406,7 +2428,7 @@ export function AddCaptureForm({
                       <video src={file.previewUrl} controls preload="metadata" />
                     ) : file.type.startsWith("image/") ? (
                       <Image
-                        src={file.previewUrl}
+                        src={photoSrc(file)}
                         alt={
                           composerSourceKind === "document"
                             ? "Selected form or document"
@@ -2536,7 +2558,7 @@ export function AddCaptureForm({
                       ? "Save photos"
                       : "Save item"}
             </button>
-            {composerSourceKind === "observation" ? (
+            {composerSourceKind === "observation" && !photoMode ? (
               <>
                 <button
                   type="button"

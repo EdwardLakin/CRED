@@ -132,7 +132,7 @@ export default async function GuidedCapturePage({
 
       const { data } = await supabase.storage
         .from("documentation-captures")
-        .createSignedUrl(capture.storage_path, 60 * 10);
+        .createSignedUrl(capture.thumbnail_path?.includes("/markup-") ? capture.thumbnail_path : capture.storage_path, 60 * 10);
 
       if (data?.signedUrl) {
         signedUrls[capture.id] = data.signedUrl;
