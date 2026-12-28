@@ -3,7 +3,7 @@ import UIKit
 import PencilKit
 import ImageIO
 
-private func preview(_ id: UUID, size: Int) -> UIImage? {
+func photoPreview(_ id: UUID, size: Int) -> UIImage? {
     guard let source = CGImageSourceCreateWithURL(archive.photo(id) as CFURL, nil),
           let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -16,52 +16,92 @@ private func preview(_ id: UUID, size: Int) -> UIImage? {
 struct PhotoEditor: View {
     @Binding var item: Finding
     @Binding var added: [UUID]
-    @State private var selected: UUID?
+    let camera: () -> Void
+    let library: () -> Void
+    @Binding var selected: UUID?
     @State private var drawing = false
-    @State private var removing = false
+    @Binding var removing: Bool
+    @State private var choose = false
+    @State private var expanded = false
 
-    var body: some View {
-        if let id = selected.flatMap({ item.photoIDs.contains($0) ? $0 : nil }) ?? item.photoIDs.first {
-            let visible = item.displayed(id)
-            if let photo = preview(visible, size: 1200) {
-                Image(uiImage: photo).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 260)
-                    .accessibilityLabel("Item photo")
-            } else { Text("Photo missing").foregroundStyle(.red) }
-            if item.photoIDs.count > 1 {
-                ScrollView(.horizontal) {
-                    LazyHStack {
-                        ForEach(item.photoIDs, id: \.self) { key in
-                            Button { selected = key } label: {
-                                if let thumb = preview(item.displayed(key), size: 160) {
-                                    Image(uiImage: thumb).resizable().scaledToFill().frame(width: 66, height: 66)
-                                        .clipped().overlay(Rectangle().stroke(key == id ? Color.accentColor : .clear, lineWidth: 4))
+    private var plus: some View {
+        Button { choose = true } label: {
+            Image(systemName: "plus").font(.title2)
+                .frame(width: 70, height: 68)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.credBlue, style: StrokeStyle(lineWidth: 1, dash: [5])))
+        }.accessibilityLabel("Add photo")
+    }
+    @ViewBuilder private func strip(_ id: UUID) -> some View {
+        if item.photoIDs.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) {
+                    ForEach(item.photoIDs, id: \.self) { key in
+                        Button { selected = key } label: {
+                            Group {
+                                if let thumb = photoPreview(item.displayed(key), size: 190) {
+                                    Image(uiImage: thumb).resizable().scaledToFill()
                                 } else { Text("Missing") }
-                            }.buttonStyle(.plain)
+                            }.frame(width: 82, height: 68).clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(key == id ? Color.credBlue : Color.clear, lineWidth: 3))
+                        }.accessibilityLabel("Photo \((item.photoIDs.firstIndex(of: key) ?? 0) + 1)")
+                            .accessibilityAddTraits(key == id ? .isSelected : [])
+                    }
+                    plus
+                }.padding(1)
+            }.frame(height: 72)
+        }
+    }
+    var body: some View {
+        VStack(spacing: 12) {
+            if let id = selected.flatMap({ item.photoIDs.contains($0) ? $0 : nil }) ?? item.photoIDs.first {
+                let visible = item.displayed(id)
+                if let photo = photoPreview(visible, size: 1500) {
+                    Button { expanded = true } label: {
+                        Color.clear.aspectRatio(1.68, contentMode: .fit)
+                            .overlay(Image(uiImage: photo).resizable().scaledToFill())
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }.accessibilityLabel("View full photo")
+                        .fullScreenCover(isPresented: $expanded) {
+                            ZStack(alignment: .topTrailing) {
+                                Color.black.ignoresSafeArea()
+                                Image(uiImage: photo).resizable().scaledToFit().frame(maxHeight: .infinity)
+                                Button("Done") { expanded = false }.padding().foregroundStyle(.white)
+                            }
                         }
+                } else { Text("Photo missing").foregroundStyle(.red) }
+                strip(id)
+                HStack(spacing: 10) {
+                    Button { choose = true } label: {
+                        Label(item.isForm == true ? "Add page" : "Add photo", systemImage: "plus")
+                            .frame(maxWidth: .infinity, minHeight: 46).outlined()
+                    }
+                    Button { drawing = true } label: {
+                        Label("Markup", systemImage: "pencil.tip")
+                            .frame(maxWidth: .infinity, minHeight: 46).outlined()
+                    }
+                }.font(.headline)
+                .confirmationDialog("Remove this photo from the item?", isPresented: $removing, titleVisibility: .visible) {
+                    Button("Remove photo", role: .destructive) { item.removePhoto(id); selected = nil }
+                }
+                .fullScreenCover(isPresented: $drawing) {
+                    MarkupSheet(id: visible) { copy in
+                        added.append(copy)
+                        item.mark(id, copy: copy)
                     }
                 }
-            }
-            HStack {
-                Button("Markup", systemImage: "pencil.tip") { drawing = true }
-                Spacer()
-                Menu {
-                    if id != item.photoIDs.first {
-                        Button("Make first photo") { item.makeCover(id) }
-                    }
-                    if visible != id { Button("Restore original") { item.mark(id, copy: nil) } }
-                    Button("Remove photo", role: .destructive) { removing = true }
-                } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
-                .accessibilityLabel("Photo options")
-            }.buttonStyle(.borderless)
-            .confirmationDialog("Remove this photo from the item?", isPresented: $removing, titleVisibility: .visible) {
-                Button("Remove photo", role: .destructive) { item.removePhoto(id); selected = nil }
-            }
-            .fullScreenCover(isPresented: $drawing) {
-                MarkupSheet(id: visible) { copy in
-                    added.append(copy)
-                    item.mark(id, copy: copy)
+                .onChange(of: item.photoIDs) { old, new in
+                    if new.count > old.count { selected = new.last }
+                }
+            } else {
+                Button { choose = true } label: {
+                    Label(item.isForm == true ? "Scan form" : "Add photo", systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: 50).outlined()
                 }
             }
+        }.foregroundStyle(Color.credBlue)
+        .confirmationDialog("Add to this item", isPresented: $choose) {
+            Button(item.isForm == true ? "Scan form" : "Take photo", action: camera)
+            Button("Choose photos", action: library)
         }
     }
 }
@@ -77,7 +117,7 @@ private struct MarkupSheet: View {
 
     var body: some View {
         NavigationStack {
-            if let image = preview(id, size: 3072) {
+            if let image = photoPreview(id, size: 3072) {
                 VStack {
                     ZStack {
                         Image(uiImage: image).resizable()

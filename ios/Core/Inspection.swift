@@ -13,6 +13,8 @@ struct Finding: Codable, Identifiable, Equatable {
     var markedCopies: [UUID: UUID]?
     var transcript: String?
     var step: Step?
+    var name: String?
+    var isForm: Bool?
     var hasEvidence: Bool {
         !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photoIDs.isEmpty
     }

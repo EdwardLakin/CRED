@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import VisionKit
 import PhotosUI
 import AVFoundation
 
@@ -27,7 +28,7 @@ struct Dashboard: View {
                     Picker("Template", selection: $template) {
                         ForEach(Template.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                    TextField("Asset or unit number", text: $asset)
+                    TextField("Inspection name or unit number", text: $asset)
                     TextField("Customer", text: $customer)
                     TextField(template == .forklift ? "Inspector name (required)" : "Inspector or business", text: $inspector)
                     Button("Start inspection", systemImage: "plus.circle.fill") {
@@ -184,77 +185,168 @@ struct Workspace: View {
         pdf = nil
     }
 
-    var body: some View {
-        List {
-            Section {
-                Text("Capture · Review · Approve · Export").font(.caption.bold()).foregroundStyle(.secondary)
-                Text(job.kind.rawValue).font(.headline)
-                Text(job.customer)
-                Text(job.inspector)
-                Text(job.date, style: .date)
-                Button(command.handsFree ? "Stop voice" : "Start voice",
-                       systemImage: command.handsFree ? "stop.circle.fill" : "mic.circle.fill") {
-                    if command.handsFree { command.stop("Voice off") }
-                    else { command.listen(handle) }
-                }.buttonStyle(.borderedProminent).disabled(requestingCamera || snap)
-                if !command.status.isEmpty { Text(command.status).font(.caption) }
-                if command.handsFree && !command.partial.isEmpty { Text(command.partial) }
-                if let pending = spokenItem {
-                    Text(pending.step?.rawValue ?? "Pending item").bold()
-                    Text(pending.note)
-                    if waitingForUnlock { Text("Draft only in memory. Unlock and save.").foregroundStyle(.orange) }
-                    Text("\(pending.photoIDs.count) photos · \(pending.severity?.rawValue ?? "Unrated")")
-                    Button("Edit item") {
-                        command.stop()
-                        editing = pending
-                    }.buttonStyle(.bordered)
-                    Button("Save item") { _ = handle(.confirm) }.buttonStyle(.bordered)
-                } else {
-                    Text("Say “CRED, add finding, severity high, left cylinder leaking.” Then say “Take photo” or “Save item.” Voice stays on until stopped or interrupted. Photos require an open screen.").font(.caption)
-                }
-                Button("Add manually", systemImage: "plus") { editing = Finding() }
-                    .disabled(busy)
-                    .font(.headline)
+    @Environment(\.dismiss) private var dismiss
+    @State private var screen = ReportStage.capture
+    @State private var launch = Launch.edit
+    @State private var details = false
+
+    private func open(_ mode: Launch, _ item: Finding = Finding()) {
+        launch = mode
+        editing = item
+    }
+
+    private var captureControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                if command.handsFree { command.stop("Voice off") }
+                else { command.listen(handle) }
+            } label: {
+                Label(command.handsFree ? "Stop hands-free voice" : "Start hands-free voice",
+                      systemImage: command.handsFree ? "stop.circle.fill" : "waveform.and.mic")
+                    .font(.headline).foregroundStyle(Color.credBlue)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(Color.credBlue.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+                    .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.credBlue.opacity(0.5)))
+            }.disabled(requestingCamera || snap)
+            if !command.status.isEmpty { Text(command.status).font(.footnote) }
+            if command.handsFree && !command.partial.isEmpty { Text(command.partial) }
+            if let pending = spokenItem {
+                Text(pending.displayTitle).bold()
+                Text(pending.note)
+                if waitingForUnlock { Text("Draft only in memory. Unlock and save.").foregroundStyle(.orange) }
+                Text(pending.countLabel + " · " + (pending.severity?.rawValue ?? "Unrated"))
+                HStack {
+                    Button("Edit item") { command.stop(); open(.edit, pending) }
+                    Button("Save item") { _ = handle(.confirm) }
+                }.buttonStyle(.bordered)
             }
-            if job.kind == .forklift {
-                Section("Forklift checklist") {
-                    let total = Step.allCases.count + 1
-                    ProgressView("\(total - job.missing.count) of \(total) checks recorded",
-                                 value: Double(total - job.missing.count), total: Double(total))
-                    Label("Unit Number · " + job.asset, systemImage: "checkmark.circle.fill")
-                    ForEach(Step.allCases, id: \.self) { step in
-                        Button { editing = job.entry(step) } label: {
-                            Label(step.rawValue, systemImage: job.missing.contains(step) ? "circle" : "checkmark.circle.fill")
-                        }
-                    }
-                    if let next = job.missing.first {
-                        Button("Next · " + next.rawValue) { editing = job.entry(next) }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button(job.signature == nil ? "Sign inspection" : "Replace signature") { signing = true }
-                    }
-                }.disabled(busy)
-            }
-            Section("Review") {
-                ForEach(job.findings) { item in
-                    Button { editing = item } label: {
-                        VStack(alignment: .leading) {
-                            if let step = item.step { Text(step.rawValue).bold() }
-                            if let rating = item.severity { Text(rating.rawValue.capitalized).bold() }
-                            Text(item.note).foregroundStyle(.primary)
-                            PhotoStrip(ids: item.photoIDs.map { item.displayed($0) })
-                        }
-                    }
+            Group {
+                Button { open(.camera) } label: {
+                    Label("Take photo", systemImage: "camera")
+                        .font(.title3.bold()).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 62)
+                        .background(Color.credInk, in: RoundedRectangle(cornerRadius: 15))
                 }
-            }.disabled(busy)
-            Section {
-                if let pdf {
-                    ShareLink(item: pdf) { Label("Export PDF", systemImage: "square.and.arrow.up") }
-                } else {
-                    Button("Approve") { review = true }.disabled(!job.reviewable)
+                HStack(spacing: 10) {
+                    CaptureTile(title: "Photos", symbol: "photo") { open(.library) }
+                    CaptureTile(title: "Scan form", symbol: "doc.text") { open(.scan, Finding(isForm: true)) }
+                    CaptureTile(title: "Add note", symbol: "note.text") { open(.note) }
+                }
+            }.disabled(busy).opacity(busy ? 0.45 : 1)
+        }
+    }
+
+    private var items: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(screen == .capture ? "Captured items" : screen.rawValue).font(.title2.bold())
+                Text(String(job.findings.count)).font(.subheadline.bold())
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Color.credBlue.opacity(0.08), in: Capsule())
+            }.padding(.bottom, 10)
+            Divider()
+            ForEach(job.findings) { item in
+                Button { open(.edit, item) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 14) {
+                            if let first = item.photoIDs.first, let image = photoPreview(item.displayed(first), size: 180) {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
+                            } else {
+                                Image(systemName: "note.text").foregroundStyle(Color.credBlue)
+                                    .frame(width: 58, height: 48).background(Color.credBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.displayTitle).font(.headline).lineLimit(2)
+                                Text(item.countLabel).font(.subheadline).foregroundStyle(Color.credMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Color.credMuted)
+                        }
+                        if screen != .capture {
+                            if let severity = item.severity { Text(severity.rawValue.capitalized).bold() }
+                            if !item.note.isEmpty { Text(item.note) }
+                            if item.photoIDs.count > 1 { PhotoStrip(ids: item.photoIDs.map { item.displayed($0) }) }
+                        }
+                    }.padding(.vertical, 10).contentShape(Rectangle())
+                }
+                Divider()
+            }
+        }.disabled(busy)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if let recovered {
+            Button { open(.edit, recovered.item) } label: { ActionFace(label: "Resume unsaved item") }
+        } else if screen == .export, let pdf {
+            ShareLink(item: pdf) { ActionFace(label: "Export PDF", icon: "square.and.arrow.up") }
+        } else if screen == .approve {
+            Button { review = true } label: { ActionFace(label: "Approve report", icon: "checkmark") }
+                .disabled(!job.reviewable)
+        } else if screen == .review {
+            Button { screen = .approve } label: { ActionFace(label: "Continue to approval", forward: true) }
+                .disabled(!job.reviewable).opacity(job.reviewable ? 1 : 0.45)
+        } else {
+            Button { screen = .review } label: { ActionFace(label: job.reviewLabel, forward: true) }
+                .disabled(job.findings.isEmpty || busy).opacity(job.findings.isEmpty || busy ? 0.45 : 1)
+        }
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(job.asset).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    if checked && !waitingForUnlock && failure.isEmpty {
+                        Label("Saved on device", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Color(red: 0, green: 0.52, blue: 0.30)).font(.subheadline.weight(.medium))
+                    }
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-            }.disabled(busy)
+                if screen == .capture { captureControls }
+                if job.kind == .forklift && (screen == .capture || screen == .review) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        let total = Step.allCases.count + 1
+                        ProgressView("\(total - job.missing.count) of \(total) checks recorded",
+                                     value: Double(total - job.missing.count), total: Double(total))
+                        ForEach(Step.allCases, id: \.self) { step in
+                            Button { open(.edit, job.entry(step)) } label: {
+                                Label(step.rawValue, systemImage: job.missing.contains(step) ? "circle" : "checkmark.circle.fill")
+                            }
+                        }
+                        if job.missing.isEmpty {
+                            Button(job.signature == nil ? "Sign inspection" : "Replace signature") { signing = true }
+                                .buttonStyle(.bordered)
+                        }
+                    }.disabled(busy)
+                }
+                items
+            }.frame(maxWidth: 620, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 10)
+        }.id(screen).disabled(!checked || recovered != nil)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CredHeader(stage: screen, back: {
+                switch screen {
+                case .capture: command.stop(); dismiss()
+                case .review: screen = .capture
+                case .approve, .export: screen = .review
+                }
+            }) {
+                Button("Inspection details") { details = true }
+                if screen != .capture { Button("Return to capture") { screen = .capture } }
+            }
+            page
+            footer.bottomBar().disabled(!checked)
+        }
+        .background(Color.white).foregroundStyle(Color.credInk).tint(Color.credBlue)
+        .buttonStyle(.plain).preferredColorScheme(.light)
+        .toolbar(.hidden, for: .navigationBar)
+        .alert("Inspection details", isPresented: $details) {
+            Button("Done", role: .cancel) {}
+        } message: {
+            Text([job.asset, job.kind.rawValue, job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "\n"))
         }
         .onDisappear { command.stop() }
         .fullScreenCover(isPresented: $snap, onDismiss: {
@@ -275,13 +367,6 @@ struct Workspace: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
             if command.handsFree { command.stop("Voice interrupted. Tap Start voice to resume.") }
         }
-        .disabled(!checked || recovered != nil)
-        .safeAreaInset(edge: .bottom) {
-            if let recovered {
-                Button("Resume unsaved finding") { editing = recovered.item }
-                    .buttonStyle(.borderedProminent).padding()
-            }
-        }
         .task {
             guard !checked else { return }
             do { recovered = try archive.recover(job.id); checked = true }
@@ -294,13 +379,13 @@ struct Workspace: View {
                 try commit(next)
             }
         }
-        .navigationTitle(job.asset)
-        .sheet(item: $editing) { item in
-            Editor(item: item, jobID: job.id, pending: recovered?.pendingSpeech ?? "",
+        .fullScreenCover(item: $editing) { item in
+            Editor(item: item, launch: launch, jobID: job.id, pending: recovered?.pendingSpeech ?? "",
                    cleared: { recovered = nil; spokenItem = nil; waitingForUnlock = false }) { updated in
                 var next = job
                 next.save(updated)
                 try commit(next)
+                if screen != .capture { screen = .review }
                 failure = ""
             }
         }
@@ -310,8 +395,13 @@ struct Workspace: View {
                     var next = job
                     try archive.checkFiles(next)
                     next.approve()
-                    try commit(next)
-                    pdf = try Report.export(next)
+                    let output = try Report.export(next)
+                    do { try commit(next) } catch {
+                        try? FileManager.default.removeItem(at: output)
+                        throw error
+                    }
+                    pdf = output
+                    screen = .export
                     failure = ""
                 } catch { failure = error.localizedDescription }
             }
@@ -325,7 +415,7 @@ struct PhotoStrip: View {
         ScrollView(.horizontal) {
             HStack {
                 ForEach(ids, id: \.self) { id in
-                    if let image = UIImage(contentsOfFile: archive.photo(id).path) {
+                    if let image = photoPreview(id, size: 350) {
                         Image(uiImage: image).resizable().scaledToFit().frame(height: 110)
                     } else { Text("Missing photo").foregroundStyle(.red) }
                 }
@@ -340,7 +430,11 @@ struct Editor: View {
     let jobID: UUID
     let pending: String
     let cleared: () -> Void
-    init(item: Finding, jobID: UUID, pending: String, cleared: @escaping () -> Void, save: @escaping (Finding) throws -> Void) {
+    let launch: Launch
+    let initialItem: Finding
+    init(item: Finding, launch: Launch, jobID: UUID, pending: String, cleared: @escaping () -> Void, save: @escaping (Finding) throws -> Void) {
+        self.initialItem = item
+        self.launch = launch
         self.jobID = jobID
         self.pending = pending
         self.cleared = cleared
@@ -382,93 +476,194 @@ struct Editor: View {
         } catch { failure = error.localizedDescription }
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let step = item.step { Text(step.prompt) }
-                Section {
-                    Button(voice.recording ? "Stop" : "Dictate finding", systemImage: voice.recording ? "stop.circle.fill" : "mic.fill") {
-                        if voice.recording { voice.finish() } else { voice.start() }
-                    }.disabled(!voice.recording && !voice.partial.isEmpty)
-                    if !voice.status.isEmpty { Text(voice.status).font(.caption) }
-                    if !voice.partial.isEmpty {
-                        Text(voice.partial)
-                        if !voice.recording {
-                            Button("Apply transcript") { item.dictate(voice.partial); voice.partial = "" }
-                            Button("Discard transcript", role: .destructive) { voice.partial = "" }
-                        }
-                    }
-                } footer: { Text("Try “Severity high, oil leaking at the pump.” Check the text and rating before saving.") }
-                Section("Photos") {
-                    PhotoEditor(item: $item, added: $added)
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button(item.photoIDs.isEmpty ? "Take photo" : "Add photo", systemImage: "camera") {
-                            Task {
-                                if await AVCaptureDevice.requestAccess(for: .video) { camera = true }
-                                else { failure = "Allow camera access in Settings or choose a photo." }
-                            }
-                        }
-                    }
-                    PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered, matching: .images) { Label("Choose photos", systemImage: "photo") }
-                    if loading { ProgressView() }
-                }.disabled(voice.recording || loading)
-                Section("Item note") {
-                    TextField("Describe the condition", text: $item.note, axis: .vertical).lineLimit(3...12)
-                    Picker("Severity", selection: $item.severity) {
-                        Text("Unrated").tag(nil as Severity?)
-                        ForEach(Severity.allCases, id: \.self) { value in
-                            Text(value.rawValue.capitalized).tag(Optional(value))
-                        }
-                    }
-                }
-                if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+    @State private var gallery = false
+    @State private var scanning = false
+    @State private var selected: UUID?
+    @State private var removing = false
+    @State private var discard = false
+    @FocusState private var typing: Bool
+    private var currentID: UUID? { selected.flatMap { item.photoIDs.contains($0) ? $0 : nil } ?? item.photoIDs.first }
+
+    private func openCamera() {
+        typing = false
+        Task {
+            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                failure = "Allow camera access in Settings or choose photos."
+                return
             }
-            .navigationTitle(item.step?.rawValue ?? "Finding")
-            .onAppear { if !restored { restored = true; voice.partial = pending } }
-            .onChange(of: item) { _, _ in checkpoint() }
-            .onChange(of: voice.partial) { _, _ in checkpoint() }
-            .interactiveDismissDisabled()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        do {
-                            voice.stop()
-                            try finishEditor()
-                            for id in added { try? FileManager.default.removeItem(at: archive.photo(id)) }
-                        } catch { failure = error.localizedDescription }
-                    }.disabled(loading)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        do { try save(item); try finishEditor() }
-                        catch { failure = error.localizedDescription }
-                    }.disabled(!item.hasEvidence || voice.recording || !voice.partial.isEmpty || loading)
-                }
-            }
-            .onChange(of: selection) { _, value in
-                guard !value.isEmpty else { return }
-                loading = true
-                Task {
-                    defer { loading = false; selection = [] }
-                    let before = item.photoIDs.count
-                    for choice in value {
-                        if let data = try? await choice.loadTransferable(type: Data.self) {
-                            autoreleasepool { attach(UIImage(data: data)) }
-                        }
-                    }
-                    let failed = value.count - (item.photoIDs.count - before)
-                    if failed > 0 { failure = "Could not attach \(failed) photos. Try again." }
-                }
-            }
-            .fullScreenCover(isPresented: $camera) { Camera { image in
-                camera = false
-                if let image { attach(image) }
-            }.ignoresSafeArea() }
-            .onChange(of: phase) { _, state in
-                if state == .background { voice.stop() }
-            }
-            .onDisappear { voice.stop() }
+            if item.isForm == true && VNDocumentCameraViewController.isSupported { scanning = true }
+            else if UIImagePickerController.isSourceTypeAvailable(.camera) { camera = true }
+            else { failure = "Camera unavailable. Choose photos instead." }
         }
+    }
+
+    private func cancel() {
+        do {
+            voice.stop()
+            try finishEditor()
+            for id in added { try? FileManager.default.removeItem(at: archive.photo(id)) }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private var header: some View {
+        CredHeader(stage: .capture, back: {
+            if item != initialItem || !voice.partial.isEmpty || (launch == .edit && item.hasEvidence) { discard = true }
+            else { cancel() }
+        }) {
+            Button("Choose photos") { gallery = true }.disabled(voice.recording)
+            if let id = currentID {
+                if id != item.photoIDs.first {
+                    Button("Make first photo") { item.makeCover(id) }
+                }
+                if item.displayed(id) != id {
+                    Button("Restore original") { item.mark(id, copy: nil) }
+                }
+                Button("Remove photo", role: .destructive) { removing = true }
+            }
+        }.disabled(loading)
+    }
+
+    private var noteEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Item note").font(.headline)
+            HStack {
+                TextField("Describe the condition", text: $item.note, axis: .vertical)
+                    .lineLimit(1...8).focused($typing).padding(.leading, 12)
+                Button {
+                    typing = false
+                    if voice.recording { voice.finish() } else { voice.start() }
+                } label: {
+                    Image(systemName: voice.recording ? "stop.circle.fill" : "mic")
+                        .font(.title3.bold()).foregroundStyle(Color.credBlue).frame(width: 44, height: 44)
+                }.accessibilityLabel(voice.recording ? "Stop dictation" : "Dictate note")
+                    .disabled(!voice.recording && !voice.partial.isEmpty)
+            }.frame(minHeight: 48).outlined()
+            if !voice.status.isEmpty { Text(voice.status).font(.caption) }
+            if !voice.partial.isEmpty {
+                Text(voice.partial)
+                if !voice.recording {
+                    HStack {
+                        Button("Apply transcript") { item.dictate(voice.partial); voice.partial = "" }
+                        Button("Discard", role: .destructive) { voice.partial = "" }
+                    }.buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
+    private var rating: some View {
+        Menu {
+            Button("Unrated") { item.severity = nil }
+            ForEach(Severity.allCases, id: \.self) { level in
+                Button(level.rawValue.capitalized) { item.severity = level }
+            }
+        } label: {
+            HStack {
+                Text("Severity").font(.headline)
+                Spacer()
+                if let level = item.severity {
+                    Circle().fill(level == .low ? Color.green : level == .medium ? Color.orange : Color.red)
+                        .frame(width: 11, height: 11)
+                }
+                Text(item.severity?.rawValue.capitalized ?? "Unrated")
+                Image(systemName: "chevron.down").font(.subheadline)
+            }.padding(.horizontal, 12).frame(minHeight: 48).outlined()
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let step = item.step {
+                        Text(step.rawValue).font(.title.bold())
+                        Text(step.prompt).font(.footnote)
+                    } else {
+                        TextField(item.isForm == true ? "Scanned form" : "Item title",
+                                  text: Binding(get: { item.name ?? "" }, set: { item.name = $0 }))
+                            .font(.title.bold()).accessibilityLabel("Item title")
+                    }
+                    Text(item.countLabel).foregroundStyle(Color.credMuted)
+                }
+                PhotoEditor(item: $item, added: $added, camera: openCamera, library: { gallery = true },
+                            selected: $selected, removing: $removing)
+                    .disabled(voice.recording || loading)
+                if loading { ProgressView() }
+                noteEditor
+                if item.isForm != true { rating }
+                if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+            }.frame(maxWidth: 620, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
+        }.scrollDismissesKeyboard(.interactively)
+    }
+
+    var body: some View {
+        let blocked = !item.hasEvidence || voice.recording || !voice.partial.isEmpty || loading
+        VStack(spacing: 0) {
+            header
+            content
+            Button {
+                do { try save(item); try finishEditor() }
+                catch { failure = error.localizedDescription }
+            } label: { ActionFace(label: "Save item", icon: "checkmark") }
+                .disabled(blocked).opacity(blocked ? 0.45 : 1).bottomBar()
+        }
+        .background(Color.white).foregroundStyle(Color.credInk).tint(Color.credBlue)
+        .buttonStyle(.plain).preferredColorScheme(.light)
+        .interactiveDismissDisabled()
+        .confirmationDialog("Discard changes?", isPresented: $discard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { cancel() }
+        }
+        .task {
+            guard !restored else { return }
+            restored = true
+            voice.partial = pending
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            switch launch {
+            case .camera, .scan: openCamera()
+            case .library: gallery = true
+            case .note: typing = true
+            case .edit: break
+            }
+        }
+        .onChange(of: item) { _, _ in checkpoint() }
+        .onChange(of: voice.partial) { _, _ in checkpoint() }
+        .photosPicker(isPresented: $gallery, selection: $selection, maxSelectionCount: 30,
+                      selectionBehavior: .ordered, matching: .images)
+        .fullScreenCover(isPresented: $scanning) {
+            DocumentScanner { scan, message in
+                scanning = false
+                if let message { failure = message }
+                if let scan {
+                    let start = item.photoIDs.count
+                    for page in 0..<scan.pageCount { autoreleasepool { attach(scan.imageOfPage(at: page)) } }
+                    if item.photoIDs.count - start < scan.pageCount { failure = "Some pages could not be saved. Check the scan." }
+                }
+            }.ignoresSafeArea()
+        }
+        .onChange(of: selection) { _, value in
+            guard !value.isEmpty else { return }
+            loading = true
+            Task {
+                defer { loading = false; selection = [] }
+                let before = item.photoIDs.count
+                for choice in value {
+                    if let data = try? await choice.loadTransferable(type: Data.self) {
+                        autoreleasepool { attach(UIImage(data: data)) }
+                    }
+                }
+                let failed = value.count - (item.photoIDs.count - before)
+                if failed > 0 { failure = "Could not attach \(failed) photos. Try again." }
+            }
+        }
+        .fullScreenCover(isPresented: $camera) { Camera { image in
+            camera = false
+            if let image { attach(image) }
+        }.ignoresSafeArea() }
+        .onChange(of: phase) { _, state in
+            if state == .background { voice.stop() }
+        }
+        .onDisappear { voice.stop() }
     }
 }
 

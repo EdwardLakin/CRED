@@ -58,8 +58,9 @@ enum Report {
             paragraph(job.asset, bold: true)
             paragraph([job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "   /   "))
             for (index, item) in job.findings.enumerated() {
-                let title = item.step?.rawValue ?? "Finding \(index + 1)"
-                let rows = PhotoRow.layout(item.photoIDs)
+                let title = item.step != nil || item.isForm == true || item.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? item.displayTitle : "Finding \(index + 1)"
+                let rows = item.reportRows
                 let noteHeight = (item.note as NSString).boundingRect(
                     with: CGSize(width: 540, height: .greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
