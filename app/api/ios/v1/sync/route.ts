@@ -9,6 +9,9 @@ import { recordUsageEvent } from '@/features/usage'
 import { createClient } from '@/lib/supabase/server'
 import type { Database } from '@/lib/supabase/database.types'
 
+import { approvalInput, evidenceRevision, receipt } from '@/features/ios/receipt'
+import { latest, signedAction } from '@/features/ios/signed'
+
 const id = z.uuid().transform(value => value.toLowerCase())
 const media = z.object({ id, size: z.int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
 const item = z.object({
@@ -17,10 +20,11 @@ const item = z.object({
   form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100),
 })
 const input = z.object({
-  op: z.enum(['identity','list','open','read','upload','download','put']),
+  op: z.enum(['identity','list','open','read','upload','download','put','prepare','approve','retrieve','finals']),
   userID: id.optional(), organizationID: id.optional(), session: id.optional(),
   title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
   date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
+  approval:approvalInput.optional(), baseID:id.nullish(),
   photo: id.optional(), value: item.optional(), version: z.string().max(100).optional(),
 })
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -46,6 +50,12 @@ export async function POST(request: Request) {
     const owned = () => db.from('documentation_sessions')
       .select('id,title,customer_name,created_at,status,review_status,offline_client_id,workflow_template_id')
       .eq('organization_id', org).eq('created_by', profile.id).is('deleted_at', null).is('archived_at', null)
+    if (b.op === 'finals') {
+      const {data,error} = await owned().or('review_status.eq.ready_for_delivery,status.eq.finalized')
+        .order('created_at',{ascending:false}).limit(100)
+      if (error) return unavailable()
+      return reply({sessions:data.map(s=>({id:s.id,title:s.title}))})
+    }
     if (b.op === 'list') {
       const { data, error } = await owned().eq('status','capturing').eq('review_status','draft')
         .is('workflow_template_id', null).order('created_at',{ ascending:false }).limit(100)
@@ -117,8 +127,17 @@ export async function POST(request: Request) {
         at:Date.parse(first.captured_at), form:g.item_kind === 'document', voice:first.note_source === 'voice',
         photos:attachments.filter(c => c.storage_path).map(c => c.id), version:first.updated_at }]
     })
+    const revision = evidenceRevision(session,groups.data,captures.data)
+    if (['prepare','approve','retrieve'].includes(b.op)) {
+      if (!entries.length) return conflict()
+      const result = await signedAction(db,profile,sid,revision,b.op,b.approval,b.baseID)
+      if (!result) return conflict()
+      return reply(result, 'error' in result ? 403 : 200)
+    }
     if (b.op === 'open' || b.op === 'read') {
-      return reply({ id:sid, title:session.title, customer:session.customer_name || '',
+      const last = await latest(org,sid)
+      const approval = last?.revision === revision ? receipt(last) : null
+      return reply({ revision, approval, id:sid, title:session.title, customer:session.customer_name || '',
         date:Date.parse(session.created_at || '') || 0, items:entries })
     }
     const v = b.value

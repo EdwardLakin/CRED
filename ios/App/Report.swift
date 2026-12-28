@@ -1,4 +1,5 @@
 import UIKit
+import CryptoKit
 
 enum Report {
     enum Failure: LocalizedError {
@@ -11,10 +12,24 @@ enum Report {
         }
     }
 
-    static func export(_ job: Inspection, archive: Archive) throws -> URL {
+    static func export(_ job: Inspection, archive: Archive, signing: Bool = false) throws -> URL {
         guard job.reviewed && job.reviewable && job.signature != nil else { throw Failure.draft }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("CRED-\(UUID().uuidString).pdf")
-        let data = try render(job, draft: false, archive: archive)
+        let data: Data
+        if let id = job.signature?.copyID {
+            let saved = archive.signedPDF(id)
+            if FileManager.default.fileExists(atPath: saved.path) {
+                data = try Data(contentsOf: saved)
+                if let receipt = job.web?.approval, receipt.id == id {
+                    guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == receipt.pdfHash
+                    else { throw SyncFailure.missing }
+                }
+            } else {
+                guard signing, job.web?.approval?.id != id else { throw SyncFailure.missing }
+                data = try render(job, draft: false, archive: archive)
+                try data.write(to: saved, options: [.atomic, .completeFileProtection])
+            }
+        } else { data = try render(job, draft: false, archive: archive) }
         try data.write(to: output, options: [.atomic, .completeFileProtection])
         return output
     }

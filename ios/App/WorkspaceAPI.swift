@@ -1,6 +1,7 @@
 import Foundation
 import WebKit
 import UIKit
+import PDFKit
 import CryptoKit
 
 struct LinkedWorkspace: Codable, Equatable {
@@ -34,6 +35,14 @@ private struct SyncRequest: Encodable {
     var files: [PhotoUpload]?
     var value: WebItem?
     var version: String?
+    var approval: SignedReceipt?
+    var baseID: UUID?
+}
+
+private struct ReceiptResponse: Decodable {
+    let approval: SignedReceipt?
+    let pdf: URL?
+    let ink: URL?
 }
 
 private struct Transfer: Decodable {
@@ -71,6 +80,22 @@ final class WorkspaceAPI {
     deinit { session.invalidateAndCancel() }
 
     private func call<T: Decodable>(_ payload: SyncRequest) async throws -> T {
+        var body = payload
+        body.userID = account?.userID
+        body.organizationID = account?.organizationID
+        let data = try await authenticated("api/ios/v1/sync", body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func webReport(_ id: UUID) async throws -> PDFDocument {
+        guard let account, try await identity().scope == account.scope,
+              try await list(approved: true).contains(where: { $0.id == id }) else { throw SyncFailure.access }
+        let data = try await authenticated("api/dashboard/sessions/\(id.uuidString.lowercased())/report-pdf")
+        guard let pdf = PDFDocument(data: data) else { throw SyncFailure.missing }
+        return pdf
+    }
+
+    private func authenticated(_ path: String, body: Data? = nil) async throws -> Data {
         try Task.checkCancellation()
         let store = WKWebsiteDataStore.default().httpCookieStore
         let storedCookies: [HTTPCookie] = await withCheckedContinuation { continuation in
@@ -81,15 +106,12 @@ final class WorkspaceAPI {
             && $0.path == "/" && $0.name.hasPrefix("sb-")
         }
         guard !cookies.isEmpty else { throw SyncFailure.access }
-        var body = payload
-        body.userID = account?.userID
-        body.organizationID = account?.organizationID
-        var request = URLRequest(url: Self.site.appendingPathComponent("api/ios/v1/sync"))
-        request.httpMethod = "POST"
+        var request = URLRequest(url: Self.site.appendingPathComponent(path))
+        request.httpMethod = body == nil ? "GET" : "POST"
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue("1", forHTTPHeaderField: "X-CRED-iOS")
-        request.httpBody = try JSONEncoder().encode(body)
+        request.httpBody = body
         let (bytes, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw SyncFailure.temporary }
@@ -100,7 +122,7 @@ final class WorkspaceAPI {
             }
         }
         switch http.statusCode {
-        case 200: return try JSONDecoder().decode(T.self, from: bytes)
+        case 200: return bytes
         case 401: throw SyncFailure.access
         case 300..<400, 404, 405: throw SyncFailure.deployment
         case 500...599, 429: throw SyncFailure.temporary
@@ -112,8 +134,8 @@ final class WorkspaceAPI {
 
     func identity() async throws -> LinkedWorkspace { try await call(SyncRequest(op: "identity")) }
 
-    func list() async throws -> [SessionChoice] {
-        let response: [String:[SessionChoice]] = try await call(SyncRequest(op: "list"))
+    func list(approved: Bool = false) async throws -> [SessionChoice] {
+        let response: [String:[SessionChoice]] = try await call(SyncRequest(op: approved ? "finals" : "list"))
         return response["sessions"] ?? []
     }
 
@@ -187,12 +209,68 @@ final class WorkspaceAPI {
             guard result["ok"] == true else { throw SyncFailure.conflict }
         }
         if !mutations.isEmpty { remote = try await read(job.id) }
-        let next = try prepared.accepting(remote)
+        var next = try prepared.accepting(remote)
         let local = Set(job.webItems.flatMap(\.photos))
         for id in remote.items.flatMap(\.photos) where !local.contains(id) || !FileManager.default.fileExists(atPath: archive.photo(id).path) {
             try await download(id, job: job.id, archive: archive)
         }
         try archive.checkFiles(next)
+        var prior = next
+        prior.web = job.web
+        let action = try prior.approvalTransfer(remote: remote)
+        switch action {
+        case .publish:
+            guard let signature = job.signature, let id = signature.copyID,
+                  let revision = remote.revision else { throw SyncFailure.conflict }
+            let pdf = try Data(contentsOf: archive.signedPDF(id), options: .mappedIfSafe)
+            let approval = SignedReceipt(id: id, revision: revision, signer: job.inspector,
+                signedAt: Int64(signature.date.timeIntervalSince1970 * 1000),
+                pdfHash: digest(pdf), inkHash: digest(signature.image), pdfSize: pdf.count, inkSize: signature.image.count)
+            let tickets: ReceiptResponse = try await call(SyncRequest(op: "prepare", session: job.id,
+                approval: approval, baseID: job.web?.approval?.id))
+            if tickets.approval == nil {
+                try await sendSigned(tickets.pdf, data: pdf, type: "application/pdf")
+                try await sendSigned(tickets.ink, data: signature.image, type: "image/png")
+                let ack: ReceiptResponse = try await call(SyncRequest(op: "approve", session: job.id,
+                    approval: approval, baseID: job.web?.approval?.id))
+                guard ack.approval == approval else { throw SyncFailure.conflict }
+            } else if tickets.approval != approval { throw SyncFailure.conflict }
+            next.web?.approval = approval
+        case .restore(let approval):
+            let links: ReceiptResponse = try await call(SyncRequest(op: "retrieve", session: job.id, approval: approval))
+            guard links.approval == approval else { throw SyncFailure.conflict }
+            let pdf = try await signedData(links.pdf, size: approval.pdfSize, hash: approval.pdfHash)
+            let ink = try await signedData(links.ink, size: approval.inkSize, hash: approval.inkHash)
+            guard UIImage(data: ink) != nil, PDFDocument(data: pdf) != nil else { throw SyncFailure.missing }
+            try next.restoreApproval(approval, ink: ink)
+            try pdf.write(to: archive.signedPDF(approval.id), options: [.atomic, .completeFileProtection])
+        case .none:
+            if let receipt = remote.approval, job.signature?.copyID == receipt.id {
+                let bytes = try Data(contentsOf: archive.signedPDF(receipt.id), options: .mappedIfSafe)
+                guard digest(bytes) == receipt.pdfHash, let ink = job.signature?.image,
+                      digest(ink) == receipt.inkHash else { throw SyncFailure.conflict }
+            }
+        }
         return next
+    }
+
+    private func sendSigned(_ url: URL?, data: Data, type: String) async throws {
+        guard let url else { return } // Already staged before an interrupted commit.
+        guard url.scheme == "https" else { throw SyncFailure.access }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        request.setValue("false", forHTTPHeaderField: "x-upsert")
+        let (_, response) = try await session.upload(for: request, from: data)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { throw SyncFailure.temporary }
+    }
+
+    private func signedData(_ url: URL?, size: Int, hash: String) async throws -> Data {
+        guard let url, url.scheme == "https" else { throw SyncFailure.access }
+        let (data, response) = try await session.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count == size,
+              digest(data) == hash else { throw SyncFailure.missing }
+        return data
     }
 }

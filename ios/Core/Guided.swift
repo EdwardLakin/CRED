@@ -24,6 +24,7 @@ enum Step: String, Codable, CaseIterable {
 }
 
 struct Signature: Codable, Equatable {
+    var copyID: UUID?
     let image: Data
     let date: Date
 }

@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import WebKit
 import Network
@@ -105,7 +106,7 @@ final class SyncProgress: ObservableObject {
                 catch is CancellationError { throw CancellationError() }
                 catch { problems[job.id] = error.localizedDescription }
             }
-            message = problems.isEmpty ? "Evidence synced" : "Check \(problems.count) inspection(s)"
+            message = problems.isEmpty ? "Workspace synced" : "Check \(problems.count) inspection(s)"
             return true
         } catch {
             if Task.isCancelled { return false }
@@ -127,6 +128,8 @@ struct SyncPanel: View {
     @Binding var jobs: [Inspection]
     @Environment(\.inspectionArchive) private var archive
     @Environment(\.dismiss) private var dismiss
+    @State private var preview: PDFDocument?
+    @State private var finals: [SessionChoice]?
     @State private var login = false
     @State private var candidate: LinkedWorkspace?
     @State private var errorText = ""
@@ -138,7 +141,7 @@ struct SyncPanel: View {
                 if let account {
                     Section(account.name) {
                         Text(sync.message)
-                        Text("Saved evidence uploads while the app is open. Return to the dashboard for web changes. Web approval stays separate. Signatures and local PDFs stay on this device.")
+                        Text("Keep CRED open to sync evidence and signed PDFs. Return to the dashboard for web changes. Web reports still need their own approval.")
                             .font(.footnote)
                         Button("Sync now") { sync.retry() }
                         Button("Renew sign-in") { login = true }
@@ -146,6 +149,27 @@ struct SyncPanel: View {
                     ForEach(jobs) { job in
                         if let error = sync.problems[job.id] {
                             Section(job.asset) { Text(error) }
+                        }
+                    }
+                    Section("Approved web reports · Online") {
+                        Button(finals == nil ? "Show reports" : "Refresh reports") {
+                            pending = true
+                            Task {
+                                defer { pending = false }
+                                do { finals = try await WorkspaceAPI(account).list(approved: true) }
+                                catch { errorText = error.localizedDescription }
+                            }
+                        }
+                        if finals?.isEmpty == true { Text("No approved web reports.") }
+                        ForEach(finals ?? []) { choice in
+                            Button {
+                                pending = true
+                                Task {
+                                    defer { pending = false }
+                                    do { preview = try await WorkspaceAPI(account).webReport(choice.id) }
+                                    catch { errorText = error.localizedDescription }
+                                }
+                            } label: { Label(choice.title, systemImage: "doc.richtext") }
                         }
                     }
                     Section("Web drafts available offline after download") {
@@ -186,6 +210,7 @@ struct SyncPanel: View {
                 .navigationTitle("Workspace sync").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() }.disabled(pending || sync.running) }
                 .interactiveDismissDisabled(pending || sync.running)
+                .reportPreview($preview)
                 .sheet(isPresented: $login) {
                     NavigationStack {
                         WebLogin().navigationTitle("CRED").navigationBarTitleDisplayMode(.inline)

@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTa
 const userID = randomUUID(), organizationID = randomUUID(), owner = randomUUID()
 const identity = {userID, organizationID}
 function fixture() {
-  const tables = {documentation_sessions:[], documentation_items:[], capture_items:[]}
+  const tables = {ios_signed_reports:[],documentation_sessions:[], documentation_items:[], capture_items:[]}
   const objects = new Map()
   const usage = []
   let allow = true
@@ -26,7 +26,7 @@ function fixture() {
         match(scope){for(const [k,v] of Object.entries(scope)) this.eq(k,v);return this},
         is(k){rows=rows.filter(r=>r[k]==null);return this},
         order(k){rows.sort((a,b)=>a[k]-b[k]);return this},
-        limit(n){return {data:rows.slice(0,n)}},
+        limit(n){rows=rows.slice(0,n);return {data:rows,maybeSingle:()=>({data:rows.at(-1)??null})}},
         update(change){patch=change;return this},
         maybeSingle(){if(patch && rows[0]) Object.assign(rows[0],patch);return {data:rows[0]??null}},
         async insert(input){
@@ -38,18 +38,28 @@ function fixture() {
       }
     },
     storage:{from(){return {
-      async info(path){return {data:objects.has(path)?{size:objects.get(path).length,contentType:'image/jpeg'}:null}},
+      async info(path){return {data:objects.has(path)?{size:objects.get(path).length,contentType:path.endsWith('.pdf')?'application/pdf':path.endsWith('.png')?'image/png':'image/jpeg'}:null}},
+      async createSignedUrl(path){return {data:{signedUrl:path}}},
       async createSignedUploadUrl(path){return {data:{signedUrl:path}}},
       async download(path){return {data:new Blob([objects.get(path)])}},
     }}},
   }
   const mocks = {
     '@/features/auth/server':{getCurrentProfile:async()=>profile},
-    '@/features/billing':{requireActiveBillingAccess:()=>({ok:allow})},
+    '@/features/billing':{requireActiveBillingAccess:()=>({ok:allow,access:{plan:"team"}})},
     '@/features/capture/actions':{validateCaptureBillingAccess:async()=>({ok:allow})},
-    '@/features/usage':{recordUsageEvent:async event=>usage.push(event)},
+    '@/features/usage':{requireUsageAllowance:async()=>({ok:allow}),recordUsageEvent:async event=>usage.push(event)},
     '@/features/reports/approval-state':{revalidateReportWorkflow(){},invalidateReportApprovalForSessionId:async()=>null},
     '@/lib/supabase/server':{createClient:async()=>db},
+  }
+  mocks['@/lib/supabase/admin']={createAdminClient:()=>db}
+  for(const part of ['receipt','signed']){
+    const mod={}
+    const js=ts.transpileModule(readFileSync('src/features/ios/'+part+'.ts','utf8'),
+        {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
+    new Function('require','exports',js)(name=>mocks[name]??require(name),mod)
+    mocks['@/features/ios/'+part]=mod
+    mocks['./'+part]=mod
   }
   const route={}
   new Function('require','exports',compiled)(name=>mocks[name]??require(name),route)
@@ -129,4 +139,34 @@ test('grouped native attachments require correct bytes and retain one note in or
   assert.equal(f.usage.at(-1).quantity,15)
   assert.equal((await f.call('put',{value,files})).status,409)
   assert.equal(f.tables.capture_items.length,3)
+})
+
+test('signed report verifies both uploads, is retry-safe and goes stale on edit',async()=>{
+  const f=fixture(), value=finding()
+  await f.open()
+  assert.equal((await f.call('put',{value})).status,200)
+  const snapshot=await f.call('read')
+  const pdf=Buffer.from('%PDF-1.7\nexample\n%%EOF')
+  const ink=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(150)])
+  const hash=b=>createHash('sha256').update(b).digest('hex')
+  const approval={id:randomUUID(),revision:snapshot.revision,signer:'Alex',signedAt:Date.now(),
+    pdfSize:pdf.length,pdfHash:hash(pdf),inkSize:ink.length,inkHash:hash(ink)}
+  const ticket=await f.call('prepare',{approval})
+  assert.equal(ticket.status,200)
+  f.objects.set(ticket.pdf,pdf)
+  assert.equal((await f.call('approve',{approval})).status,409)
+  f.objects.set(ticket.ink,Buffer.alloc(ink.length))
+  assert.equal((await f.call('approve',{approval})).status,409)
+  f.objects.set(ticket.ink,ink)
+  assert.deepEqual((await f.call('approve',{approval})).approval,approval)
+  assert.deepEqual((await f.call('approve',{approval})).approval,approval)
+  assert.equal(f.tables.ios_signed_reports.length,1)
+  assert.equal(f.tables.documentation_sessions[0].review_status,'draft')
+  assert.equal((await f.call('retrieve',{approval})).pdf,ticket.pdf)
+  assert.equal((await f.call('prepare',{approval:{...approval,id:randomUUID()}})).status,409)
+  assert.equal((await f.call('retrieve',{approval,organizationID:randomUUID()})).status,403)
+  f.tables.capture_items[0].technician_note='Changed'
+  assert.equal((await f.call('read')).approval,null)
+  assert.equal((await f.call('retrieve',{approval})).status,409)
+  assert.equal((await f.call('approve',{approval})).status,409)
 })

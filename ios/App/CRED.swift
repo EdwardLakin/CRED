@@ -267,7 +267,7 @@ struct Workspace: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(job.asset).font(.title.bold()).accessibilityAddTraits(.isHeader)
                     if checked && !waitingForUnlock && failure.isEmpty {
-                        Label(account == nil ? "Saved on device" : (job.needsSync ? "Saved on device · Pending sync" : "Evidence synced"),
+                        Label(account == nil ? "Saved on device" : (job.needsSync ? "Saved on device · Pending sync" : (job.signature?.copyID != nil ? "Signed PDF synced" : "Evidence synced")),
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color(red: 0, green: 0.52, blue: 0.30)).font(.subheadline.weight(.medium))
                     }
@@ -401,10 +401,10 @@ struct Workspace: View {
 
     // Upload saved evidence in the foreground. Pulling changed web rows is
     // deferred to the dashboard so a remote update never replaces an open editor.
-    private var pendingSync: [WebItem]? {
+    private var pendingSync: Inspection? {
         guard account != nil, checked, phase == .active, editing == nil, recovered == nil,
               spokenItem == nil, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
-        return job.webItems
+        return job
     }
 
     private func syncSavedEvidence() async {
@@ -417,7 +417,7 @@ struct Workspace: View {
                 guard !Task.isCancelled, original == job, pendingSync != nil else { return }
                 let verified = try await WorkspaceAPI(account).reconcile(original, archive: archive)
                 try Task.checkCancellation()
-                guard verified.findings == original.findings, original == job, pendingSync != nil else {
+                guard verified.findings == original.findings, verified.signature == original.signature, original == job, pendingSync != nil else {
                     syncMessage = "Return to the dashboard to check web changes."
                     return
                 }
@@ -451,7 +451,7 @@ struct Workspace: View {
 
     private func approve(_ next: Inspection) throws {
         try archive.checkFiles(next)
-        let output = try Report.export(next, archive: archive)
+        let output = try Report.export(next, archive: archive, signing: true)
         do { try commit(next) } catch {
             try? FileManager.default.removeItem(at: output)
             throw error

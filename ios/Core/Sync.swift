@@ -47,6 +47,8 @@ struct WebSnapshot: Codable, Equatable {
     var customer: String
     let date: Int64
     var items: [WebItem]
+    var revision: String?
+    var approval: SignedReceipt?
 }
 
 struct SyncMutation: Equatable {
@@ -61,7 +63,7 @@ enum SyncFailure: LocalizedError, Equatable {
         switch self {
         case .conflict: return "Different edits on the phone and web. Both copies are kept. Review before retrying."
         case .unsupported: return "An existing title, order or attachment changed. Both copies are kept. Restore the previous layout to sync."
-        case .missing: return "A photo is missing or could not be verified. The inspection is still on this device."
+        case .missing: return "A file is missing or could not be verified. The inspection is still on this device."
         case .access: return "Sign in again with the same CRED account."
         case .temporary: return "Waiting for a connection. Changes are saved locally."
         case .deployment: return "The CRED sync service is not available on this web deployment."
@@ -72,7 +74,8 @@ enum SyncFailure: LocalizedError, Equatable {
 
 extension Inspection {
     var webItems: [WebItem] { findings.map(WebItem.init) }
-    var needsSync: Bool {
+    var needsSync: Bool { evidencePending || approvalPending }
+    var evidencePending: Bool {
         guard let web else { return true }
         return web.items.count != findings.count || !zip(web.items,webItems).allSatisfy { $0.matches($1) }
     }
@@ -113,6 +116,9 @@ extension Inspection {
             changes.append(SyncMutation(item: item, newPhotos: Array(item.photos.dropFirst(base.photos.count)),
                                         version: other.version))
         }
+        if !changes.isEmpty, let published = remote.approval, published != web?.approval {
+            throw SyncFailure.conflict
+        }
         return changes
     }
 
@@ -127,7 +133,7 @@ extension Inspection {
             result.save(updated)
         }
         result.web = verified
-        guard !result.needsSync else { throw SyncFailure.conflict }
+        guard !result.evidencePending else { throw SyncFailure.conflict }
         return result
     }
 }

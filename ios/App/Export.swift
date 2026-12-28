@@ -40,6 +40,7 @@ private struct SaveReport: UIViewControllerRepresentable {
 }
 
 struct ExportScreen: View {
+    @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let file: URL
     @State private var document: PDFDocument?
@@ -50,6 +51,10 @@ struct ExportScreen: View {
         ScrollView {
             VStack(spacing: 14) {
                 ReportHeading(stage: .export, job: job)
+                if archive.directory != deviceArchive.directory, job.signature?.copyID != nil {
+                    Text(job.approvalPending ? "Signed PDF saved on device · Pending sync" : "Signed PDF synced")
+                        .font(.footnote)
+                }
                 if let thumbnail {
                     Button { preview = document } label: {
                         Image(uiImage: thumbnail).resizable().scaledToFit().frame(maxHeight: 330)

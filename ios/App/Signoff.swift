@@ -64,6 +64,9 @@ struct ApproveScreen: View {
                             Button("Clear") { pad.drawing = PKDrawing(); confirmed = false }
                                 .foregroundStyle(Color.credBlue)
                         }
+                        if archive.directory != deviceArchive.directory {
+                            Text("Approval syncs this signature and signed PDF to your workspace. Your reusable signature stays on this device.").font(.footnote)
+                        }
                         SignatureCanvas(pad: pad).frame(height: 166)
                             .overlay(alignment: .bottom) {
                                 Divider().padding(.horizontal, 16).padding(.bottom, 22).allowsHitTesting(false)

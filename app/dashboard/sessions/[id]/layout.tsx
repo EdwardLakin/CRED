@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { SessionFlowNav } from "@/features/sessions/components/SessionFlowNav";
 import { requireSessionWorkspace } from "@/features/sessions/data";
 
+import { latest, currentRevision } from "@/features/ios/signed";
+import { requireActiveBillingAccess } from "@/features/billing";
 import styles from "./layout.module.css";
 
 export default async function SessionWorkspaceLayout({
@@ -23,6 +25,11 @@ export default async function SessionWorkspaceLayout({
     .is("deleted_at", null)
     .maybeSingle();
 
+  // The mobile approval covers the exact uploaded PDF only.
+  const signed = session && !session.archived_at && requireActiveBillingAccess(profile).ok
+    ? await latest(profile.organization_id, id).catch(() => null) : null;
+  const current = signed && signed.revision === await currentRevision(supabase, profile.organization_id, id).catch(() => null);
+
   const maxAvailableStep =
     session?.review_status === "ready_for_delivery" ||
     session?.status === "finalized"
@@ -41,6 +48,18 @@ export default async function SessionWorkspaceLayout({
               ← All sessions
             </Link>
           </div>
+          {signed && (
+            <div className="card" style={{ padding: "12px 16px", marginBottom: 12 }}>
+              {current ? (
+                <>
+                  <strong>iPhone report approved by {signed.signer}</strong>
+                  <span> · {new Date(signed.signed_at).toLocaleDateString("en-CA")} · </span>
+                  <a href={`/api/ios/v1/reports/${id}?copy=${signed.id}`}>Download signed PDF</a>
+                  <div className="muted">This approval applies only to the signed iPhone copy.</div>
+                </>
+              ) : "The iPhone approval no longer matches the current evidence. Review and sign again."}
+            </div>
+          )}
           <SessionFlowNav
             maxAvailableStep={maxAvailableStep}
             sessionId={id}

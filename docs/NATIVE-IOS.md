@@ -10,7 +10,7 @@ A field test should start with an asset, capture an observation and photos under
 
 ## Offline sync pilot
 
-The current branch adds optional native draft sync. See [the pilot runbook](IOS-SYNC.md) for its scope, web deployment dependency and device checks. The original preview descriptions below record earlier milestones.
+The current branch adds optional native draft and signed report sync. See [the pilot runbook](IOS-SYNC.md) for its scope, web deployment dependency and device checks. The original preview descriptions below record earlier milestones.
 
 ## Repository audit
 

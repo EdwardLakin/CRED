@@ -82,9 +82,19 @@ struct Inspection: Codable, Identifiable, Equatable {
     func approvedCopy(inspector name: String, ink: Data, confirmed: Bool) -> Inspection? {
         var draft = approvalDraft(inspector: name)
         guard confirmed, draft.readyForApproval, !draft.inspector.isEmpty, !ink.isEmpty else { return nil }
-        draft.signature = Signature(image: ink, date: Date())
+        draft.signature = Signature(copyID: UUID(), image: ink, date: Date())
         draft.approve()
         return draft.reviewed ? draft : nil
+    }
+
+    mutating func restoreApproval(_ receipt: SignedReceipt, ink: Data) throws {
+        guard let web, self.web?.approval == receipt, web.revision == receipt.revision,
+              !evidencePending, !receipt.signer.trimmed.isEmpty, !ink.isEmpty, ink.count == receipt.inkSize,
+              !isApproved else { throw SyncFailure.conflict }
+        inspector = receipt.signer
+        signature = Signature(copyID: receipt.id, image: ink, date: Date(timeIntervalSince1970: Double(receipt.signedAt) / 1000))
+        approve()
+        guard isApproved else { throw SyncFailure.conflict }
     }
 
     mutating func approve() { reviewed = reviewable }
