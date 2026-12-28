@@ -24,7 +24,13 @@ This is a source and unit-test audit. Deployment, live database policies, secret
 | Delivery | docs/REVIEW_AND_DELIVERY_GATE.md, src/features/evidence/deliverables/share.ts, src/features/branding/, src/features/signatures/ | Web email, sharing, branding and signature flows exist. Evidence deliverable links support expiry and disabling. Check each report type separately. Local PDF copies cannot be revoked. |
 | Operations | .github/workflows/, tests/, docs/STATE.md | Local web suite excludes integration tests. Verify credentials and actual executed test counts on the test project. Confirm monitoring, sender setup, storage limits and migration history before release. |
 
-## What this branch implements
+## Current engineering preview
+
+The second increment adds a guided forklift inspection, explicit field routing, a drawn inspector signature and draft recovery. Unit number comes from the starting asset. Name the other five fields as listed in the checklist, or say “Hydraulics, severity high, left cylinder leaking.” Review the proposed destination and save. Editing a saved finding clears the signature and approval. Saved photos must exist and have content before approval. Draft recovery covers finding-editor changes and pending editor transcripts after a successful checkpoint. The initial workspace dictation needs Review before it is checkpointed. Removed photo files may remain locally.
+
+Nine Swift tests pass on Linux, including 50 synthetic attachment files, isolation of future account directories, legacy decoding and draft recovery. No live authentication or sync is enabled. The web typecheck and 508 web unit tests passed. Xcode, camera, audio, PDF rendering, actual image load, signing and TestFlight remain unverified.
+
+## Original preview scope
 
 Local engineering preview for fictional data only. iOS 17+, English (US) on-device speech on supported devices, explicit microphone control, typed fallback, general inspection with asset ID, camera and library photos, editable findings, local JSON and JPEG files, review confirmation and an independent CRED PDF via the system share sheet. A leading “severity high” command proposes a rating. Ordinary text stays literal. Applying and saving are manual. Editing a saved finding invalidates review. Missing photos block export.
 
@@ -44,12 +50,27 @@ Each milestone ends in a reviewable change with tests. Release order follows dep
 
 ## Verification and handoff
 
-Run from ios/ on macOS with Xcode and XcodeGen installed. The preview bundle identifier is provisional. No signing assets or CI spending are required for local simulator compilation.
+Run npm ci at the repository root, then run from ios/ on macOS with Xcode and XcodeGen installed. The preview bundle identifier is provisional. No signing assets or CI spending are required for local simulator compilation.
 
 ~~~sh
 swift test
+node Release/icon.mjs
 xcodegen generate
 xcodebuild -project CRED.xcodeproj -scheme CRED -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ~~~
 
 Use the root npm test command for web regression coverage. Run integration and browser suites against isolated test infrastructure before enabling connected writes. At branch creation 508 web tests and four Swift core tests passed on Linux. Swift frontend parsing covered the app sources. Parsing cannot type-check Apple frameworks, prove an Xcode build or validate speech, camera and PDF behavior.
+
+
+## Internal release runbook
+
+The runner template lives outside active workflows. After the Actions reset, review the exact candidate SHA, then copy ios/Release/runner.yml to .github/workflows/cred-ios.yml on the feature branch. A fresh branch named cred-ios-check-<unique suffix> from that commit triggers unsigned checks. A cred-ios-internal-<unique suffix> branch repeats those checks and attempts internal upload. Use just the internal path if signing is ready. Do not open a web PR just to trigger checks. Check job logs and Apple processing independently.
+
+The upload requires an existing CRED App Store Connect app, a matching registered identifier, an authorized Apple team key with automatic signing access and available certificate capacity. Supply CRED_TEAM_ID, CRED_BUNDLE_ID, CRED_KEY_ID, CRED_ISSUER_ID and CRED_P8_BASE64 as protected Actions secrets. Never put signing material in source or logs. Verify the identifier allowlist against the actual CRED record. Leave other apps and certificates alone. Confirm a current Xcode toolchain and accepted SDK on the runner. Keep the release internal. Confirm the tester can install before reporting availability.
+
+Device acceptance sequence
+1. Start a forklift inspection with fictional data and confirm a missing inspector prevents creation.
+2. Dictate the hydraulics example, correct the note, attach two photos and save. Dictate a second observation for the same field and verify the first remains.
+3. Enter a partial meter note, terminate the app after checkpoint, reopen the same inspection and resume. Confirm no other inspection sees that draft.
+4. Complete all remaining fields. Sign using touch or Pencil, approve and inspect PDF pages and photo captions. Change one finding and verify signing and approval are required again.
+5. Repeat offline, try microphone denial and test a headset interruption. Confirm typed capture remains available. No preview records should appear on the web.

@@ -10,6 +10,7 @@ struct Finding: Codable, Identifiable, Equatable {
     var severity: Severity?
     var photoIDs: [UUID] = []
     var transcript: String?
+    var step: Step?
     var hasEvidence: Bool {
         !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photoIDs.isEmpty
     }
@@ -42,14 +43,23 @@ struct Inspection: Codable, Identifiable, Equatable {
     var date = Date()
     var findings: [Finding] = []
     private(set) var reviewed = false
+    var template: Template?
+    private(set) var signature: Signature?
+    mutating func sign(_ png: Data) {
+        guard canSign, !png.isEmpty else { return }
+        signature = Signature(image: png, date: Date())
+        reviewed = false
+    }
     var reviewable: Bool {
         !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        missing.isEmpty && (kind == .general || (canSign && signature != nil)) &&
         !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
     }
     mutating func approve() { reviewed = reviewable }
     mutating func save(_ finding: Finding) {
         guard finding.hasEvidence else { return }
         reviewed = false
+        signature = nil
         if let index = findings.firstIndex(where: { $0.id == finding.id }) {
             findings[index] = finding
         } else { findings.append(finding) }

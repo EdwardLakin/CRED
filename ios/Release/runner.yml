@@ -1,0 +1,27 @@
+name: CRED internal build
+on:
+  push:
+    branches: ['cred-ios-check-*', 'cred-ios-internal-*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'EdwardLakin/CRED'
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: bash ios/Release/build.sh
+      - name: Upload internal build
+        if: startsWith(github.ref, 'refs/heads/cred-ios-internal-')
+        env:
+          CRED_TEAM_ID: ${{ secrets.CRED_TEAM_ID }}
+          CRED_BUNDLE_ID: ${{ secrets.CRED_BUNDLE_ID }}
+          CRED_KEY_ID: ${{ secrets.CRED_KEY_ID }}
+          CRED_ISSUER_ID: ${{ secrets.CRED_ISSUER_ID }}
+          CRED_P8_BASE64: ${{ secrets.CRED_P8_BASE64 }}
+        run: bash ios/Release/internal.sh

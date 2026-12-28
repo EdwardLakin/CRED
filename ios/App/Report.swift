@@ -51,10 +51,11 @@ enum Report {
                 }
             }
             begin()
+            paragraph(job.kind.rawValue)
             paragraph(job.asset, bold: true)
             paragraph([job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "   /   "))
             for (index, item) in job.findings.enumerated() {
-                let title = "Finding \(index + 1)"
+                let title = item.step?.rawValue ?? "Finding \(index + 1)"
                 if y > 650 { begin() }
                 paragraph(title + (item.severity.map { "    ·    " + $0.rawValue.capitalized } ?? ""), bold: true)
                 paragraph(item.note)
@@ -68,6 +69,15 @@ enum Report {
                         y += height + 18
                     }
                 }
+            }
+            if let signature = job.signature {
+                guard let image = UIImage(data: signature.image) else { missing = true; return }
+                if y > 570 { begin() }
+                paragraph("Signed by " + job.inspector, bold: true)
+                paragraph(signature.date.formatted())
+                if y > 640 { begin() }
+                let scale = min(300 / image.size.width, 100 / image.size.height)
+                image.draw(in: CGRect(x: 36, y: y, width: image.size.width * scale, height: image.size.height * scale))
             }
         }
         guard !missing else { throw Failure.missing }
