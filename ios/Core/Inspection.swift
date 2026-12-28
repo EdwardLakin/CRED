@@ -59,6 +59,31 @@ struct Inspection: Codable, Identifiable, Equatable {
         missing.isEmpty && (kind == .general || (canSign && signature != nil)) &&
         !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
     }
+    mutating func reorder(_ ordered: [Finding]) {
+        guard findings != ordered, findings.count == ordered.count,
+              Set(ordered.map(\.id)).count == ordered.count,
+              ordered.allSatisfy({ findings.contains($0) }) else { return }
+        findings = ordered
+        signature = nil
+        reviewed = false
+    }
+
+    func approvalDraft(inspector name: String) -> Inspection {
+        var draft = self
+        draft.inspector = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.reviewed = false
+        draft.signature = nil
+        return draft
+    }
+
+    func approvedCopy(inspector name: String, ink: Data, confirmed: Bool) -> Inspection? {
+        var draft = approvalDraft(inspector: name)
+        guard confirmed, draft.readyForApproval, !draft.inspector.isEmpty, !ink.isEmpty else { return nil }
+        draft.signature = Signature(image: ink, date: Date())
+        draft.approve()
+        return draft.reviewed ? draft : nil
+    }
+
     mutating func approve() { reviewed = reviewable }
     mutating func save(_ finding: Finding) {
         guard finding.hasEvidence else { return }

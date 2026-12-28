@@ -23,9 +23,9 @@ struct CredHeader<Options: View>: View {
                         .accessibilityLabel("Back")
                     Spacer()
                     Menu(content: options) {
-                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                     }.accessibilityLabel("More options")
-                }.font(.title3.bold())
+                }.font(.title3.bold()).foregroundStyle(Color.credBlue)
             }.padding(.horizontal, 6)
             HStack(alignment: .top, spacing: 0) {
                 ForEach(ReportStage.allCases, id: \.self) { step in
@@ -34,13 +34,17 @@ struct CredHeader<Options: View>: View {
                     VStack(spacing: 5) {
                         ZStack {
                             HStack(spacing: 0) {
-                                Rectangle().fill(step == .capture ? Color.clear : Color.credLine)
-                                Rectangle().fill(step == .export ? Color.clear : Color.credLine)
+                                Rectangle().fill(step == .capture ? Color.clear : (done || current ? Color.credBlue : Color.credLine))
+                                Rectangle().fill(step == .export ? Color.clear : (done ? Color.credBlue : Color.credLine))
                             }.frame(height: 1.5)
                             Circle().fill(current || done ? Color.credBlue : Color.white)
                                 .overlay(Circle().stroke(current || done ? Color.clear : Color.credLine, lineWidth: 1.5))
                                 .frame(width: 30, height: 30)
-                            Text("\(step.position + 1)").font(.subheadline.bold())
+                                .background(Circle().fill(Color.credBlue.opacity(current ? 0.12 : 0)).padding(-5))
+                            Group {
+                                if done { Image(systemName: "checkmark") }
+                                else { Text("\(step.position + 1)") }
+                            }.font(.subheadline.bold())
                                 .foregroundStyle(current || done ? Color.white : Color.credMuted)
                         }
                         Text(step.rawValue).font(.footnote.weight(current ? .bold : .medium))

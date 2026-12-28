@@ -80,10 +80,8 @@ struct Workspace: View {
     @State private var editing: Finding?
     @StateObject private var command = Voice()
     @Environment(\.scenePhase) private var phase
-    @State private var signing = false
     @State private var recovered: Recovery?
     @State private var checked = false
-    @State private var review = false
     @State private var failure = ""
     @State private var pdf: URL?
 
@@ -239,7 +237,7 @@ struct Workspace: View {
     private var items: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(screen == .capture ? "Captured items" : screen.rawValue).font(.title2.bold())
+                Text("Captured items").font(.title2.bold())
                 Text(String(job.findings.count)).font(.subheadline.bold())
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(Color.credBlue.opacity(0.08), in: Capsule())
@@ -263,11 +261,6 @@ struct Workspace: View {
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(Color.credMuted)
                         }
-                        if screen != .capture {
-                            if let severity = item.severity { Text(severity.rawValue.capitalized).bold() }
-                            if !item.note.isEmpty { Text(item.note) }
-                            if item.photoIDs.count > 1 { PhotoStrip(ids: item.photoIDs.map { item.displayed($0) }) }
-                        }
                     }.padding(.vertical, 10).contentShape(Rectangle())
                 }
                 Divider()
@@ -279,15 +272,12 @@ struct Workspace: View {
         if let recovered {
             Button { open(.edit, recovered.item) } label: { ActionFace(label: "Resume unsaved item") }
         } else if screen == .export, let pdf {
-            ShareLink(item: pdf) { ActionFace(label: "Export PDF", icon: "square.and.arrow.up") }
-        } else if screen == .approve {
-            Button { review = true } label: { ActionFace(label: "Approve report", icon: "checkmark") }
-                .disabled(!job.reviewable)
+            ShareLink(item: pdf) { ActionFace(label: "Share PDF", icon: "square.and.arrow.up") }
         } else if screen == .review {
-            Button { screen = .approve } label: { ActionFace(label: "Continue to approval", forward: true) }
-                .disabled(!job.reviewable).opacity(job.reviewable ? 1 : 0.45)
+            Button { screen = .approve } label: { ActionFace(label: "Continue to Approve", forward: true) }
+                .disabled(!job.readyForApproval).opacity(job.readyForApproval ? 1 : 0.45)
         } else {
-            Button { screen = .review } label: { ActionFace(label: job.reviewLabel, forward: true) }
+            Button { command.stop(); screen = .review } label: { ActionFace(label: job.reviewLabel, forward: true) }
                 .disabled(job.findings.isEmpty || busy).opacity(job.findings.isEmpty || busy ? 0.45 : 1)
         }
     }
@@ -303,20 +293,16 @@ struct Workspace: View {
                     }
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-                if screen == .capture { captureControls }
-                if job.kind == .forklift && (screen == .capture || screen == .review) {
+                captureControls
+                if job.kind == .forklift {
                     VStack(alignment: .leading, spacing: 12) {
-                        let total = Step.allCases.count + 1
+                        let total = Step.allCases.count
                         ProgressView("\(total - job.missing.count) of \(total) checks recorded",
                                      value: Double(total - job.missing.count), total: Double(total))
                         ForEach(Step.allCases, id: \.self) { step in
                             Button { open(.edit, job.entry(step)) } label: {
                                 Label(step.rawValue, systemImage: job.missing.contains(step) ? "circle" : "checkmark.circle.fill")
                             }
-                        }
-                        if job.missing.isEmpty {
-                            Button(job.signature == nil ? "Sign inspection" : "Replace signature") { signing = true }
-                                .buttonStyle(.bordered)
                         }
                     }.disabled(busy)
                 }
@@ -335,12 +321,34 @@ struct Workspace: View {
                 }
             }) {
                 Button("Inspection details") { details = true }
+                if screen == .capture && job.reviewed && job.signature != nil {
+                    Button("Open approved PDF") {
+                        do {
+                            command.stop()
+                            try archive.checkFiles(job)
+                            let file = try Report.export(job)
+                            if let pdf { try? FileManager.default.removeItem(at: pdf) }
+                            pdf = file
+                            screen = .export
+                            failure = ""
+                        } catch { failure = error.localizedDescription }
+                    }.disabled(!checked || busy || recovered != nil)
+                }
                 if screen != .capture { Button("Return to capture") { screen = .capture } }
             }
-            page
-            footer.bottomBar().disabled(!checked)
+            switch screen {
+            case .capture: page
+            case .review:
+                ReviewScreen(job: job, edit: { open(.edit, $0) }, add: { screen = .capture }, commit: commit)
+            case .approve:
+                ApproveScreen(job: job, finish: approve)
+            case .export:
+                if let pdf { ExportScreen(job: job, file: pdf) }
+            }
+            if screen != .approve { footer.bottomBar().disabled(!checked) }
         }
-        .background(Color.white).foregroundStyle(Color.credInk).tint(Color.credBlue)
+        .background(screen == .capture ? Color.white : Color(red: 0.94, green: 0.955, blue: 0.98))
+        .foregroundStyle(Color.credInk).tint(Color.credBlue)
         .buttonStyle(.plain).preferredColorScheme(.light)
         .toolbar(.hidden, for: .navigationBar)
         .alert("Inspection details", isPresented: $details) {
@@ -372,13 +380,6 @@ struct Workspace: View {
             do { recovered = try archive.recover(job.id); checked = true }
             catch { failure = "Could not recover the draft. Editing paused." }
         }
-        .sheet(isPresented: $signing) {
-            Signoff(inspector: job.inspector) { data in
-                var next = job
-                next.sign(data)
-                try commit(next)
-            }
-        }
         .fullScreenCover(item: $editing) { item in
             Editor(item: item, launch: launch, jobID: job.id, pending: recovered?.pendingSpeech ?? "",
                    cleared: { recovered = nil; spokenItem = nil; waitingForUnlock = false }) { updated in
@@ -389,38 +390,18 @@ struct Workspace: View {
                 failure = ""
             }
         }
-        .confirmationDialog("Have you verified all observations, photos and ratings?", isPresented: $review, titleVisibility: .visible) {
-            Button("Approve report") {
-                do {
-                    var next = job
-                    try archive.checkFiles(next)
-                    next.approve()
-                    let output = try Report.export(next)
-                    do { try commit(next) } catch {
-                        try? FileManager.default.removeItem(at: output)
-                        throw error
-                    }
-                    pdf = output
-                    screen = .export
-                    failure = ""
-                } catch { failure = error.localizedDescription }
-            }
-        }
     }
-}
 
-struct PhotoStrip: View {
-    let ids: [UUID]
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack {
-                ForEach(ids, id: \.self) { id in
-                    if let image = photoPreview(id, size: 350) {
-                        Image(uiImage: image).resizable().scaledToFit().frame(height: 110)
-                    } else { Text("Missing photo").foregroundStyle(.red) }
-                }
-            }
+    private func approve(_ next: Inspection) throws {
+        try archive.checkFiles(next)
+        let output = try Report.export(next)
+        do { try commit(next) } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
         }
+        pdf = output
+        screen = .export
+        failure = ""
     }
 }
 

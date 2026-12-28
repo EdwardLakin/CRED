@@ -32,3 +32,19 @@ extension Inspection {
         "Review \(findings.count) " + (findings.count == 1 ? "item" : "items")
     }
 }
+
+extension Inspection {
+    var itemSummary: String {
+        let n = findings.count
+        let photos = findings.filter { $0.isForm != true }.reduce(0) { $0 + $1.photoIDs.count }
+        let pages = findings.filter { $0.isForm == true }.reduce(0) { $0 + $1.photoIDs.count }
+        var parts = ["\(n) item" + (n == 1 ? "" : "s"), "\(photos) photo" + (photos == 1 ? "" : "s")]
+        if pages > 0 { parts.append("\(pages) form page" + (pages == 1 ? "" : "s")) }
+        return parts.joined(separator: " · ")
+    }
+
+    var readyForApproval: Bool {
+        !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && missing.isEmpty &&
+        !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
+    }
+}
