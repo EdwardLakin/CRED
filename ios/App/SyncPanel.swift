@@ -49,6 +49,15 @@ final class SyncProgress: ObservableObject {
     @Published var running = false
     @Published var problems: [UUID:String] = [:]
     @Published var message = ""
+    @Published var settingsStatus = ""
+    @Published var settingsConflict: String?
+    private var disputed: (SharedSettings, String)?
+    private var choice: SettingsChoice?
+    func resolve(_ value: SettingsChoice) {
+        choice = value
+        retry()
+    }
+
     @Published var trigger = 0
     @Published var choices: [SessionChoice] = []
     @Published var blocked = false
@@ -65,7 +74,7 @@ final class SyncProgress: ObservableObject {
     func retry() { problems = [:]; blocked = false; trigger += 1 }
 
     func sync(account: LinkedWorkspace, archive: Archive, jobs: Binding<[Inspection]>,
-              canApply: () -> Bool, importing: UUID? = nil) async -> Bool {
+              preferences: Binding<Preferences>? = nil, canApply: () -> Bool, importing: UUID? = nil) async -> Bool {
         guard !running, !blocked else { return false }
         running = true
         defer { running = false }
@@ -106,6 +115,44 @@ final class SyncProgress: ObservableObject {
                 catch is CancellationError { throw CancellationError() }
                 catch { problems[job.id] = error.localizedDescription }
             }
+            if let preferences {
+                let local = preferences.wrappedValue
+                let decision = choice
+                choice = nil
+                settingsConflict = nil
+                settingsStatus = "Checking settings…"
+                do {
+                    let remote = try await api.settings()
+                    try Task.checkCancellation()
+                    guard canApply(), preferences.wrappedValue == local else { return false }
+                    let unchanged = disputed?.0 == local.shared && disputed?.1 == remote.revision
+                    let merged: SharedSettings
+                    do {
+                        merged = try local.merging(remote, choice: unchanged ? decision : nil)
+                    } catch let issue as SettingsIssue {
+                        disputed = (local.shared, remote.revision)
+                        settingsConflict = issue.localizedDescription
+                        throw issue
+                    }
+                    disputed = nil
+                    let saved: SettingsSnapshot
+                    if merged == remote.value { saved = remote }
+                    else { saved = try await api.settings(replacing: remote, with: merged) }
+                    try Task.checkCancellation()
+                    guard canApply(), preferences.wrappedValue == local else { return false }
+                    let next = try local.applying(saved)
+                    if next != local {
+                        try archive.writePreferences(next)
+                        preferences.wrappedValue = next
+                    }
+                    settingsStatus = "Settings and checklists synced"
+                } catch {
+                    if Task.isCancelled { return false }
+                    settingsStatus = error.localizedDescription
+                    message = problems.isEmpty ? "Check settings sync" : "Check settings and inspections"
+                    return !(error is URLError || (error as? SyncFailure) == .temporary)
+                }
+            }
             message = problems.isEmpty ? "Workspace synced" : "Check \(problems.count) inspection(s)"
             return true
         } catch {
@@ -130,6 +177,7 @@ struct SyncPanel: View {
     @Environment(\.dismiss) private var dismiss
     @State private var preview: PDFDocument?
     @State private var finals: [SessionChoice]?
+    @State private var resolve = false
     @State private var login = false
     @State private var candidate: LinkedWorkspace?
     @State private var errorText = ""
@@ -145,6 +193,17 @@ struct SyncPanel: View {
                             .font(.footnote)
                         Button("Sync now") { sync.retry() }
                         Button("Renew sign-in") { login = true }
+                    }
+                    Section("Inspection settings") {
+                        Text(sync.settingsStatus.isEmpty ? "Sync checklists, branding, inspector name, appearance and voice preferences." : sync.settingsStatus)
+                        if sync.settingsConflict != nil {
+                            Button("Resolve conflicting edits") { resolve = true }
+                                .confirmationDialog("Which settings should win for all conflicting edits? Independent edits will be kept.", isPresented: $resolve, titleVisibility: .visible) {
+                                    Button("Keep this device’s edits") { sync.resolve(.local) }
+                                    Button("Keep web edits") { sync.resolve(.web) }
+                                }
+                        }
+                        Text("Reusable signatures stay on this device. Existing inspections keep their original branding and checklist.").font(.footnote)
                     }
                     ForEach(jobs) { job in
                         if let error = sync.problems[job.id] {

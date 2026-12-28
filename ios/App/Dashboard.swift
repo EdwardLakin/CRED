@@ -140,7 +140,7 @@ struct Dashboard: View {
                             continue
                         }
                         guard !sync.blocked else { return }
-                        let ok = await sync.sync(account: account, archive: archive, jobs: $jobs,
+                        let ok = await sync.sync(account: account, archive: archive, jobs: $jobs, preferences: $preferences,
                                                 canApply: { path.isEmpty && !settings && phase == .active })
                         if Task.isCancelled { return }
                         try? await Task.sleep(for: .seconds(ok ? 300 : delay))

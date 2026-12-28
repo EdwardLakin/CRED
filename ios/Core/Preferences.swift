@@ -46,6 +46,7 @@ struct Preferences: Codable, Equatable {
     var wake = WakeWord.cred
     var appearance = Appearance.system
     var templates: [Checklist] = []
+    var syncedSettings: SettingsSnapshot?
 
     mutating func saveTemplate(_ value: Checklist) throws {
         guard value.valid else { throw SettingsError.incomplete }

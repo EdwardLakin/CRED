@@ -25,6 +25,12 @@ export type SignedReportRow = {
 export interface Database {
   public: {
     Tables: {
+      inspection_preferences: {
+        Row: { organization_id: string; profile_id: string; revision: string; value: Json }
+        Insert: { organization_id: string; profile_id: string; revision: string; value: Json }
+        Update: { revision: string; value: Json }
+        Relationships: []
+      }
       ios_signed_reports: {
         Row: SignedReportRow
         Insert: Omit<SignedReportRow, 'created_at'>

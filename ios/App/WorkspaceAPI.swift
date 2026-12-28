@@ -274,3 +274,22 @@ final class WorkspaceAPI {
         return data
     }
 }
+
+private struct SettingsRequest: Encodable {
+    let userID: UUID
+    let organizationID: UUID
+    let revision: String?
+    let value: SharedSettings?
+}
+
+extension WorkspaceAPI {
+    func settings(replacing snapshot: SettingsSnapshot? = nil, with value: SharedSettings? = nil) async throws -> SettingsSnapshot {
+        guard let account else { throw SyncFailure.access }
+        let request = SettingsRequest(userID: account.userID, organizationID: account.organizationID,
+                                      revision: snapshot?.revision, value: value)
+        let bytes = try await authenticated("api/ios/v1/preferences", body: JSONEncoder().encode(request))
+        let result = try JSONDecoder().decode(SettingsSnapshot.self, from: bytes)
+        if let logo = result.value.business.logo, UIImage(data: logo) == nil { throw SettingsError.logo }
+        return result
+    }
+}
