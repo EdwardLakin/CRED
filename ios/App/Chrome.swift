@@ -3,11 +3,34 @@ import VisionKit
 
 enum Launch { case note, library, camera, scan, edit }
 
+extension Appearance {
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+}
+
 extension Color {
-    static let credBlue = Color(red: 0.035, green: 0.31, blue: 0.98)
-    static let credInk = Color(red: 0.045, green: 0.105, blue: 0.19)
-    static let credLine = Color(red: 0.82, green: 0.86, blue: 0.91)
-    static let credMuted = Color(red: 0.34, green: 0.40, blue: 0.50)
+    static let credBlue = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.32, green: 0.61, blue: 1, alpha: 1)
+            : UIColor(red: 0.035, green: 0.31, blue: 0.98, alpha: 1)
+    })
+    static let credInk = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .white : UIColor(red: 0.045, green: 0.105, blue: 0.19, alpha: 1)
+    })
+    static let credLine = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGray3 : UIColor(red: 0.82, green: 0.86, blue: 0.91, alpha: 1)
+    })
+    static let credMuted = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .lightGray : UIColor(red: 0.34, green: 0.40, blue: 0.50, alpha: 1)
+    })
+    static let credSurface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let credPage = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGroupedBackground : UIColor(red: 0.94, green: 0.955, blue: 0.98, alpha: 1)
+    })
 }
 
 struct CredHeader<Options: View>: View {
@@ -37,7 +60,7 @@ struct CredHeader<Options: View>: View {
                                 Rectangle().fill(step == .capture ? Color.clear : (done || current ? Color.credBlue : Color.credLine))
                                 Rectangle().fill(step == .export ? Color.clear : (done ? Color.credBlue : Color.credLine))
                             }.frame(height: 1.5)
-                            Circle().fill(current || done ? Color.credBlue : Color.white)
+                            Circle().fill(current || done ? Color.credBlue : Color.credSurface)
                                 .overlay(Circle().stroke(current || done ? Color.clear : Color.credLine, lineWidth: 1.5))
                                 .frame(width: 30, height: 30)
                                 .background(Circle().fill(Color.credBlue.opacity(current ? 0.12 : 0)).padding(-5))
@@ -55,7 +78,7 @@ struct CredHeader<Options: View>: View {
                         .accessibilityAddTraits(current ? .isSelected : [])
                 }
             }
-        }.foregroundStyle(Color.credInk).padding(.bottom, 10).background(.white)
+        }.foregroundStyle(Color.credInk).padding(.bottom, 10).background(Color.credSurface)
     }
 }
 
@@ -68,7 +91,7 @@ struct ActionFace: View {
             if let icon { Image(systemName: icon) }
             Text(label)
         }.font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.credBlue, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color(red: 0.035, green: 0.31, blue: 0.98), in: RoundedRectangle(cornerRadius: 14))
             .overlay(alignment: .trailing) {
                 if forward { Image(systemName: "arrow.right").foregroundStyle(.white).padding(.trailing, 15) }
             }
@@ -80,7 +103,7 @@ extension View {
         overlay(RoundedRectangle(cornerRadius: radius).stroke(Color.credLine, lineWidth: 1))
     }
     func bottomBar() -> some View {
-        padding(.horizontal, 20).padding(.vertical, 8).background(.white)
+        padding(.horizontal, 20).padding(.vertical, 8).background(Color.credSurface)
     }
 }
 

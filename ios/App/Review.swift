@@ -3,7 +3,7 @@ import SwiftUI
 extension View {
     func reportCard() -> some View {
         padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white, in: RoundedRectangle(cornerRadius: 12)).outlined()
+            .background(Color.credSurface, in: RoundedRectangle(cornerRadius: 12)).outlined()
     }
 }
 

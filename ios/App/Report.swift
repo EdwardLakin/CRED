@@ -31,29 +31,55 @@ enum Report {
             UIGraphicsPDFRenderer(bounds: page).pdfData { context in
                 var number = 0
                 var y: CGFloat = 0
+                let ink = UIColor(red: 0.045, green: 0.105, blue: 0.19, alpha: 1)
+                let blue = UIColor(red: 0.035, green: 0.31, blue: 0.98, alpha: 1)
+                let muted = UIColor(red: 0.30, green: 0.38, blue: 0.51, alpha: 1)
+                func line(_ top: CGFloat, accent: Bool = false) {
+                    (accent ? blue : UIColor(white: 0.86, alpha: 1)).setFill()
+                    context.fill(CGRect(x: 36, y: top, width: 540, height: accent ? 2 : 1))
+                }
+                func label(_ text: String, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ size: CGFloat,
+                           _ color: UIColor, bold: Bool = false, right: Bool = false) {
+                    let style = NSMutableParagraphStyle()
+                    style.alignment = right ? .right : .left
+                    style.lineBreakMode = .byTruncatingTail
+                    (text as NSString).draw(in: CGRect(x: x, y: top, width: width, height: size * 1.4), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular),
+                        .foregroundColor: color, .paragraphStyle: style
+                    ])
+                }
+                func draw(_ image: UIImage, in rect: CGRect) {
+                    let scale = min(rect.width / image.size.width, rect.height / image.size.height)
+                    let w = image.size.width * scale
+                    let h = image.size.height * scale
+                    let target = CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h)
+                    context.cgContext.saveGState()
+                    UIBezierPath(roundedRect: target, cornerRadius: 3).addClip()
+                    image.draw(in: target)
+                    context.cgContext.restoreGState()
+                }
                 func begin() {
                     context.beginPage()
                     number += 1
                     if measuring { count = number }
-                    let ink = UIColor(red: 0.045, green: 0.105, blue: 0.19, alpha: 1)
-                    func label(_ text: String, _ rect: CGRect, _ size: CGFloat, _ alignment: NSTextAlignment) {
-                        let style = NSMutableParagraphStyle()
-                        style.alignment = alignment
-                        style.lineBreakMode = .byTruncatingTail
-                        (text as NSString).draw(in: rect, withAttributes: [
-                            .font: UIFont.systemFont(ofSize: size, weight: size > 12 ? .bold : .regular),
-                            .foregroundColor: ink, .paragraphStyle: style
-                        ])
+                    var left: CGFloat = 36
+                    if let bytes = job.business?.logo, let logo = UIImage(data: bytes) {
+                        draw(logo, in: CGRect(x: 36, y: 18, width: 52, height: 40))
+                        left = 98
                     }
-                    label(draft ? "CRED    /    DRAFT" : "CRED", CGRect(x: 36, y: 24, width: 540, height: 26), 18, .center)
-                    label(job.asset, CGRect(x: 36, y: 60, width: 540, height: 40), 28, .left)
-                    UIColor(red: 0.035, green: 0.31, blue: 0.98, alpha: 1).setFill()
-                    context.fill(CGRect(x: 36, y: 106, width: 540, height: 3))
-                    UIColor.lightGray.setFill()
-                    context.fill(CGRect(x: 36, y: 754, width: 540, height: 1))
-                    label(job.asset, CGRect(x: 36, y: 762, width: 396, height: 18), 11, .left)
-                    label("Page \(number) of \(count)", CGRect(x: 440, y: 762, width: 136, height: 18), 11, .right)
-                    y = 124
+                    label(job.reportBrand, left, 28, 385 - left, 17, ink, bold: true)
+                    label((draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber, 386, 21, 190, 10, blue, bold: true, right: true)
+                    label(job.date.formatted(date: .long, time: .omitted), 386, 38, 190, 10, muted, right: true)
+                    line(66, accent: true)
+                    label(job.asset, 36, 78, 540, 27, ink, bold: true)
+                    label(job.customer.isEmpty ? job.templateTitle : job.customer, 36, 118, 315, 12, ink)
+                    label(job.itemSummary, 354, 118, 222, 11, muted, bold: true, right: true)
+                    line(146)
+                    line(744)
+                    label("Prepared with CRED", 36, 754, 145, 10, muted, bold: true)
+                    label(job.reportBrand, 190, 754, 310, 10, muted, right: true)
+                    label("\(number) of \(count)", 505, 754, 71, 10, muted, right: true)
+                    y = 155
                 }
                 func paragraph(_ text: String, bold: Bool = false) {
                     guard !text.isEmpty else { return }
@@ -66,7 +92,7 @@ enum Report {
                     var end = 0
                     while end < manager.numberOfGlyphs {
                         if y > 708 { begin() }
-                        let container = NSTextContainer(size: CGSize(width: 540, height: 750 - y))
+                        let container = NSTextContainer(size: CGSize(width: 540, height: 734 - y))
                         container.lineFragmentPadding = 0
                         manager.addTextContainer(container)
                         let range = manager.glyphRange(for: container)
@@ -78,8 +104,12 @@ enum Report {
                     }
                 }
                 begin()
-                if job.asset.count > 30 { paragraph(job.asset, bold: true) }
-                paragraph([job.kind.rawValue, job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "   /   "))
+                func height(_ text: String, width: CGFloat, font: UIFont) -> CGFloat {
+                    ceil((text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil).height)
+                }
+                if height(job.asset, width: 540, font: .boldSystemFont(ofSize: 27)) > 35 { paragraph(job.asset, bold: true) }
+                if height(job.customer, width: 315, font: .systemFont(ofSize: 12)) > 17 { paragraph(job.customer) }
                 func photo(_ id: UUID, item: Finding, in rect: CGRect) {
                     guard !measuring else { return }
                     autoreleasepool {
@@ -87,56 +117,82 @@ enum Report {
                             missing = true
                             return
                         }
-                        let scale = min(rect.width / image.size.width, rect.height / image.size.height)
-                        let w = image.size.width * scale
-                        let h = image.size.height * scale
-                        image.draw(in: CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
+                        draw(image, in: rect)
                     }
                 }
                 for (index, item) in job.findings.enumerated() {
                     let title = item.step != nil || item.isForm == true || item.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? item.displayTitle : "Finding \(index + 1)"
-                    let rows = item.reportRows
-                    let noteHeight = (item.note as NSString).boundingRect(
-                        with: CGSize(width: 540, height: .greatestFiniteMagnitude),
-                        options: [.usesLineFragmentOrigin, .usesFontLeading],
-                        attributes: [.font: UIFont.systemFont(ofSize: 13)], context: nil).height
-                    let intro = 82 + ceil(noteHeight)
-                    let collage = item.isForm != true && item.photoIDs.count == 3
-                    let photoHeight: CGFloat = collage ? 310 : CGFloat(rows.reduce(0) { $0 + $1.height + 18 })
-                    let total = intro + photoHeight
-                    let reserve = total <= 626 ? total : min(626, 82 + (collage ? 310 : CGFloat(rows.first?.height ?? 0)))
-                    if y + reserve > 750 && y > 124 { begin() }
-                    paragraph(title + (item.severity.map { "    ·    " + $0.rawValue.capitalized } ?? ""), bold: true)
-                    if let date = item.recordedAt { paragraph(date.formatted()) }
-                    if collage {
-                        if y + 310 > 750 { begin() }
-                        photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y, width: 352, height: 292))
-                        photo(item.photoIDs[1], item: item, in: CGRect(x: 400, y: y, width: 176, height: 140))
-                        photo(item.photoIDs[2], item: item, in: CGRect(x: 400, y: y + 152, width: 176, height: 140))
-                        y += 310
+                    let heading = title + (item.severity.map { "   ·   " + $0.rawValue.capitalized } ?? "")
+                    let stamp = [item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
+                        .compactMap { $0 }.joined(separator: "   /   ")
+                    let ordinal = String(format: "%02d", index + 1)
+                    let noteWidth: CGFloat = item.photoIDs.count == 1 ? 330 : 540
+                    let noteHeight = height(item.note, width: noteWidth, font: .systemFont(ofSize: 12))
+                    let layout = ReportLayout.layout(for: item, titleHeight: height(heading, width: 290,
+                        font: .boldSystemFont(ofSize: 16)), noteHeight: noteHeight)
+                    let block = layout.height(noteHeight: noteHeight)
+                    if layout != .flowing {
+                        if y + block > 734 { begin() }
+                        let single = layout == .single
+                        let x: CGFloat = single ? 243 : 36
+                        let top = y + (single ? 26 : 11)
+                        label(ordinal, x, top, 29, 15, blue, bold: true)
+                        label(heading, x + 32, top, 300, 16, ink, bold: true)
+                        if single {
+                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 16, width: 185, height: 132))
+                            label(stamp, x, top + 25, 330, 10, muted)
+                        } else {
+                            label(stamp, 374, top + 4, 202, 10, muted, right: true)
+                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 41, width: 350, height: 235))
+                            photo(item.photoIDs[1], item: item, in: CGRect(x: 395, y: y + 41, width: 181, height: 113))
+                            photo(item.photoIDs[2], item: item, in: CGRect(x: 395, y: y + 163, width: 181, height: 113))
+                        }
+                        let rect = CGRect(x: x, y: y + (single ? 75 : 284), width: noteWidth, height: noteHeight + 4)
+                        (item.note as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                            attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
+                        y += block
                     } else {
+                        let rows = item.reportRows
+                        if item.isForm == true && y > 155 { begin() }
+                        if y + 78 + CGFloat(rows.first?.height ?? 0) > 734 && y > 155 { begin() }
+                        y += 8
+                        paragraph(ordinal + "   " + heading, bold: true)
+                        paragraph(stamp)
                         for row in rows {
-                            let height = CGFloat(row.height)
+                            let h = item.isForm == true ? CGFloat(490) : CGFloat(row.height)
                             let width: CGFloat = row.ids.count == 1 ? 540 : 264
-                            if y + height > 750 { begin(); paragraph("Continued · " + String(title.prefix(32)), bold: true) }
+                            if y + h > 734 {
+                                begin()
+                                label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
+                                y += 24
+                            }
                             for (column, id) in row.ids.enumerated() {
                                 let x = 36 + CGFloat(column) * (width + 12)
-                                photo(id, item: item, in: CGRect(x: x, y: y, width: width, height: height))
+                                photo(id, item: item, in: CGRect(x: x, y: y, width: width, height: h))
                             }
-                            y += height + 18
+                            y += h + 12
                         }
+                        paragraph(item.note)
                     }
-                    paragraph(item.note)
+                    if y < 738 { line(y) }
                 }
                 if let signature = job.signature {
                     guard let image = UIImage(data: signature.image) else { missing = true; return }
-                    if y > 570 { begin() }
-                    paragraph("Signed by " + job.inspector, bold: true)
-                    paragraph(signature.date.formatted())
-                    if y > 640 { begin() }
-                    let scale = min(300 / image.size.width, 100 / image.size.height)
-                    image.draw(in: CGRect(x: 36, y: y, width: image.size.width * scale, height: image.size.height * scale))
+                    let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
+                    if y + 72 + nameHeight > 738 { begin() }
+                    label("INSPECTOR APPROVAL", 36, y + 16, 320, 10, blue, bold: true)
+                    draw(image, in: CGRect(x: 370, y: y + 10, width: 200, height: 64))
+                    if nameHeight <= 36 {
+                        (job.inspector as NSString).draw(in: CGRect(x: 36, y: y + 34, width: 319, height: nameHeight + 3),
+                            withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: ink])
+                        y += 40 + nameHeight
+                    } else {
+                        y += 75
+                        paragraph(job.inspector, bold: true)
+                    }
+                    if y > 720 { begin() }
+                    label("Approved " + signature.date.formatted(date: .long, time: .shortened), 36, y, 325, 10, muted)
                 }
             }
         }

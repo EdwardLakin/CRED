@@ -14,6 +14,10 @@ struct CREDApp: App {
 struct Workspace: View {
     @Binding var jobs: [Inspection]
     let index: Int
+    let preferences: Preferences
+    @State private var handsScreen = false
+    @State private var discardSpoken = false
+    @State private var restartVoice = false
     var job: Inspection { jobs[index] }
     @State private var editing: Finding?
     @StateObject private var command = Voice()
@@ -44,15 +48,21 @@ struct Workspace: View {
             case .stop: return nil
             case .next:
                 if let step = job.missing.first { return "Next, " + step.rawValue }
-                return job.kind == .forklift && job.signature == nil ? "Inspector signature required." : "Review your findings."
+                if let prompt = job.nextPrompt { return "Next, " + prompt }
+                return "Review your findings."
             case .cancel:
                 guard spokenItem != nil else { return "No pending item." }
                 try archive.clearDraft(job.id)
                 waitingForUnlock = false
                 spokenItem = nil
+                failure = ""
                 return "Draft discarded."
             case .confirm:
                 guard let draft = spokenItem, draft.hasEvidence else { return "Nothing to save." }
+                guard !job.needsPhoto || !draft.photoIDs.isEmpty else {
+                    failure = SettingsError.photo.localizedDescription
+                    return failure
+                }
                 guard UIApplication.shared.isProtectedDataAvailable else {
                     return "Unlock to save this item. It is only in memory."
                 }
@@ -62,7 +72,12 @@ struct Workspace: View {
                 try archive.clearDraft(job.id)
                 waitingForUnlock = false
                 spokenItem = nil
+                failure = ""
                 return "Item saved."
+            case .named(let name):
+                guard spokenItem == nil else { return "Save or cancel this item first." }
+                try stage(job.namedItem(name))
+                return "Ready. Take a photo or add a note."
             case .new(let words):
                 guard spokenItem == nil else { return "Save item, add note, or cancel item first." }
                 try stage(job.proposedFinding(words))
@@ -72,14 +87,16 @@ struct Workspace: View {
                 try stage(draft)
             case .photo:
                 guard phase == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else {
-                    return "Open the app to take photos."
+                    failure = "Open the app on a device with a camera."
+                    return failure
                 }
+                restartVoice = command.handsFree
                 command.stop()
                 requestingCamera = true
                 Task {
                     let allowed = await AVCaptureDevice.requestAccess(for: .video)
                     requestingCamera = false
-                    if allowed && phase == .active { snap = true }
+                    if allowed && phase == .active && handsScreen { snap = true }
                     else { failure = "Camera unavailable. Check camera permissions and restart voice." }
                 }
                 return nil
@@ -132,21 +149,40 @@ struct Workspace: View {
         editing = item
     }
 
+    private func startVoice() {
+        failure = ""
+        handsScreen = true
+        command.wake = preferences.wake
+        command.listen(handle)
+    }
+
+    private func leaveVoice() {
+        command.stop()
+        handsScreen = false
+        restartVoice = false
+    }
+
+    private var hands: some View {
+        HandsFreeCapture(job: job, draft: spokenItem, voice: command, failure: failure,
+                         pendingUnlock: waitingForUnlock, cameraBusy: requestingCamera || snap,
+                         takePhoto: { _ = handle(.photo) },
+                         toggle: { if command.handsFree { command.stop("Paused") } else { startVoice() } },
+                         edit: {
+                             if let item = spokenItem { leaveVoice(); open(.edit, item) }
+                         }, save: { _ = handle(.confirm) })
+    }
+
     private var captureControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button {
-                if command.handsFree { command.stop("Voice off") }
-                else { command.listen(handle) }
-            } label: {
-                Label(command.handsFree ? "Stop hands-free voice" : "Start hands-free voice",
-                      systemImage: command.handsFree ? "stop.circle.fill" : "waveform.and.mic")
-                    .font(.headline).foregroundStyle(Color.credBlue)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(Color.credBlue.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
-                    .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.credBlue.opacity(0.5)))
-            }.disabled(requestingCamera || snap)
-            if !command.status.isEmpty { Text(command.status).font(.footnote) }
-            if command.handsFree && !command.partial.isEmpty { Text(command.partial) }
+            if preferences.voice {
+                Button(action: startVoice) {
+                    Label("Start hands-free voice", systemImage: "waveform.and.mic")
+                        .font(.headline).foregroundStyle(Color.credBlue)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Color.credBlue.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+                        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.credBlue.opacity(0.5)))
+                }.disabled(requestingCamera || snap)
+            }
             if let pending = spokenItem {
                 Text(pending.displayTitle).bold()
                 Text(pending.note)
@@ -155,6 +191,7 @@ struct Workspace: View {
                 HStack {
                     Button("Edit item") { command.stop(); open(.edit, pending) }
                     Button("Save item") { _ = handle(.confirm) }
+                    Button("Discard", role: .destructive) { discardSpoken = true }
                 }.buttonStyle(.bordered)
             }
             Group {
@@ -162,7 +199,7 @@ struct Workspace: View {
                     Label("Take photo", systemImage: "camera")
                         .font(.title3.bold()).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 62)
-                        .background(Color.credInk, in: RoundedRectangle(cornerRadius: 15))
+                        .background(Color(red: 0.045, green: 0.105, blue: 0.19), in: RoundedRectangle(cornerRadius: 15))
                 }
                 HStack(spacing: 10) {
                     CaptureTile(title: "Photos", symbol: "photo") { open(.library) }
@@ -233,6 +270,22 @@ struct Workspace: View {
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                 captureControls
+                if let checklist = job.checklist {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(checklist.name).font(.title3.bold())
+                        if checklist.requirePhotos { Text("A photo is required for each item.").font(.footnote) }
+                        ForEach(checklist.sections) { section in
+                            Text(section.name).font(.headline)
+                            let prompts = section.titles
+                            ForEach(prompts, id: \.self) { name in
+                                let item = job.guidedItem(name)
+                                Button { open(.edit, item) } label: {
+                                    Label(name, systemImage: item.hasEvidence ? "checkmark.circle.fill" : "circle")
+                                }.padding(.vertical, 5)
+                            }
+                        }
+                    }.disabled(busy)
+                }
                 if job.kind == .forklift {
                     VStack(alignment: .leading, spacing: 12) {
                         let total = Step.allCases.count
@@ -253,6 +306,7 @@ struct Workspace: View {
     var body: some View {
         VStack(spacing: 0) {
             CredHeader(stage: screen, back: {
+                if handsScreen { leaveVoice(); return }
                 switch screen {
                 case .capture: command.stop(); dismiss()
                 case .review: screen = .capture
@@ -262,8 +316,11 @@ struct Workspace: View {
                 case .approve, .export: screen = .review
                 }
             }) {
+                if handsScreen, let item = spokenItem {
+                    Button("Edit item") { leaveVoice(); open(.edit, item) }
+                }
                 Button("Inspection details") { details = true }
-                if screen == .capture && job.isApproved {
+                if !handsScreen && screen == .capture && job.isApproved {
                     Button("Open approved PDF") { openApprovedPDF() }
                         .disabled(!checked || busy || recovered != nil)
                 }
@@ -272,28 +329,32 @@ struct Workspace: View {
                 }
             }
             switch screen {
-            case .capture: page
+            case .capture:
+                if handsScreen { hands } else { page }
             case .review:
                 ReviewScreen(job: job, edit: { open(.edit, $0) }, add: { screen = .capture }, commit: commit)
             case .approve:
-                ApproveScreen(job: job, finish: approve)
+                ApproveScreen(job: job, savedSignature: preferences.signature, finish: approve)
             case .export:
                 if let pdf { ExportScreen(job: job, file: pdf) }
             }
-            if screen != .approve { footer.bottomBar().disabled(!checked) }
+            if screen != .approve && !handsScreen { footer.bottomBar().disabled(!checked) }
         }
-        .background(screen == .capture ? Color.white : Color(red: 0.94, green: 0.955, blue: 0.98))
+        .background(screen == .capture ? Color.credSurface : Color.credPage)
         .foregroundStyle(Color.credInk).tint(Color.credBlue)
-        .buttonStyle(.plain).preferredColorScheme(.light)
+        .buttonStyle(.plain)
         .toolbar(.hidden, for: .navigationBar)
         .alert("Inspection details", isPresented: $details) {
             Button("Done", role: .cancel) {}
         } message: {
-            Text([job.asset, job.kind.rawValue, job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "\n"))
+            Text([job.asset, job.templateTitle, job.customer, job.inspector, job.date.formatted()].filter { !$0.isEmpty }.joined(separator: "\n"))
+        }
+        .confirmationDialog("Discard this unsaved item?", isPresented: $discardSpoken, titleVisibility: .visible) {
+            Button("Discard item", role: .destructive) { _ = handle(.cancel) }
         }
         .onDisappear { command.stop() }
         .fullScreenCover(isPresented: $snap, onDismiss: {
-            if phase == .active {
+            if phase == .active && restartVoice && handsScreen {
                 command.listen(handle, reply: failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo.")
             }
         }) {
@@ -323,6 +384,7 @@ struct Workspace: View {
             Editor(item: item, launch: launch, jobID: job.id, pending: recovered?.pendingSpeech ?? "",
                    cleared: { recovered = nil; spokenItem = nil; waitingForUnlock = false }) { updated in
                 var next = job
+                guard !job.needsPhoto || !updated.photoIDs.isEmpty else { throw SettingsError.photo }
                 next.save(updated)
                 try commit(next)
                 if screen != .capture { screen = .review }
@@ -540,8 +602,8 @@ struct Editor: View {
             } label: { ActionFace(label: "Save item", icon: "checkmark") }
                 .disabled(blocked).opacity(blocked ? 0.45 : 1).bottomBar()
         }
-        .background(Color.white).foregroundStyle(Color.credInk).tint(Color.credBlue)
-        .buttonStyle(.plain).preferredColorScheme(.light)
+        .background(Color.credSurface).foregroundStyle(Color.credInk).tint(Color.credBlue)
+        .buttonStyle(.plain)
         .interactiveDismissDisabled()
         .confirmationDialog("Discard changes?", isPresented: $discard, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { cancel() }

@@ -32,6 +32,7 @@ struct TemplateIcon: View {
 }
 
 struct NewInspectionScreen: View {
+    let templates: [Checklist]
     let start: (Inspection) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var setup: InspectionSetup
@@ -40,8 +41,9 @@ struct NewInspectionScreen: View {
     private enum Field { case asset, customer, inspector }
     @FocusState private var focus: Field?
 
-    init(inspector: String, start: @escaping (Inspection) throws -> Void) {
+    init(inspector: String, templates: [Checklist], start: @escaping (Inspection) throws -> Void) {
         _setup = State(initialValue: InspectionSetup(inspector: inspector))
+        self.templates = templates
         self.start = start
     }
 
@@ -56,6 +58,22 @@ struct NewInspectionScreen: View {
                         HStack(spacing: 12) {
                             templateCard(.general, title: "General")
                             templateCard(.forklift, title: "Forklift")
+                        }
+                        if !templates.isEmpty {
+                            Menu {
+                                ForEach(templates) { template in
+                                    Button(template.name) {
+                                        setup.template = .general
+                                        setup.checklist = template
+                                    }
+                                }
+                            } label: {
+                                HStack {
+                                    Label(setup.checklist?.name ?? "My templates", systemImage: "square.3.layers.3d")
+                                    Spacer()
+                                    Image(systemName: "chevron.up.chevron.down")
+                                }.foregroundStyle(Color.credBlue).reportCard()
+                            }
                         }
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -110,13 +128,13 @@ struct NewInspectionScreen: View {
     }
 
     private func templateCard(_ choice: Template, title: String) -> some View {
-        let selected = setup.template == choice
-        return Button { setup.template = choice } label: {
+        let selected = setup.template == choice && setup.checklist == nil
+        return Button { setup.checklist = nil; setup.template = choice } label: {
             VStack(spacing: 9) {
                 TemplateIcon(template: choice).foregroundStyle(Color.credBlue)
                 Text(title).font(.headline)
             }.frame(maxWidth: .infinity, minHeight: 116)
-                .background(selected ? Color.credBlue.opacity(0.06) : Color.white, in: RoundedRectangle(cornerRadius: 14))
+                .background(selected ? Color.credBlue.opacity(0.06) : Color.credSurface, in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14)
                     .stroke(selected ? Color.credBlue : Color.credLine, lineWidth: selected ? 2 : 1))
                 .overlay(alignment: .topTrailing) {

@@ -1,0 +1,177 @@
+import SwiftUI
+import PencilKit
+import PhotosUI
+
+struct CredSettings: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var draft: Preferences
+    let persistTemplates: ([Checklist]) throws -> Void
+    let persist: (Preferences) throws -> Void
+    @State private var errorText = ""
+
+    private var profile: some View {
+        HStack(spacing: 14) {
+            Group {
+                if let bytes = draft.business.logo, let logo = UIImage(data: bytes) {
+                    Image(uiImage: logo).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "building.2").font(.largeTitle).foregroundStyle(Color.credBlue)
+                }
+            }.frame(width: 56, height: 56).padding(5).outlined()
+            VStack(alignment: .leading, spacing: 5) {
+                Text(draft.business.name.trimmed.isEmpty ? "Business profile" : draft.business.title).font(.headline)
+                Text(draft.inspector.isEmpty ? "Add inspector" : draft.inspector).foregroundStyle(Color.credMuted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(Color.credMuted)
+        }.reportCard()
+    }
+
+    private func row(_ text: String, _ icon: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Color.credBlue).frame(width: 24)
+            Text(text)
+            Spacer()
+            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.credMuted)
+        }.frame(minHeight: 43).contentShape(Rectangle())
+    }
+
+    private func preferenceRow(_ title: String, _ icon: String, _ value: String) -> some View {
+        HStack {
+            Image(systemName: icon).foregroundStyle(Color.credBlue).frame(width: 24)
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(Color.credMuted)
+            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.credMuted)
+        }.frame(minHeight: 43).contentShape(Rectangle())
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HomeHeader(back: { dismiss() }, more: AnyView(
+                    Button("Discard unsaved changes", role: .destructive) { dismiss() }
+                ))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Settings").font(.largeTitle.bold())
+                        NavigationLink { BrandingForm(draft: $draft) } label: { profile }
+                        Text("Reports").font(.title2.bold())
+                        VStack(spacing: 4) {
+                            NavigationLink { BrandingForm(draft: $draft) } label: { row("Business branding", "building.2") }
+                            Divider()
+                            NavigationLink { SignatureSetting(data: $draft.signature) } label: { row("Signature", "signature") }
+                            Divider()
+                            NavigationLink {
+                                TemplateLibrary(draft: $draft, persist: { try persistTemplates($0.templates) })
+                            } label: { row("Inspection templates", "square.3.layers.3d") }
+                        }.reportCard()
+                        Text("Preferences").font(.title2.bold())
+                        VStack(spacing: 4) {
+                            Toggle(isOn: $draft.voice) {
+                                Label {
+                                    Text("Hands-free voice")
+                                } icon: { Image(systemName: "waveform").foregroundStyle(Color.credBlue) }
+                            }.tint(.green).frame(minHeight: 43)
+                            Divider()
+                            Menu {
+                                Picker("Wake word", selection: $draft.wake) {
+                                    ForEach(WakeWord.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                                }
+                            } label: {
+                                preferenceRow("Wake word", "waveform.path", draft.wake.rawValue)
+                            }.disabled(!draft.voice)
+                            Divider()
+                            Menu {
+                                Picker("Appearance", selection: $draft.appearance) {
+                                    ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                                }
+                            } label: {
+                                preferenceRow("Appearance", "sun.max", draft.appearance.rawValue)
+                            }
+                        }.reportCard()
+                    }.padding(16)
+                }
+                Button {
+                    do { try persist(draft); dismiss() }
+                    catch { errorText = error.localizedDescription }
+                } label: { ActionFace(label: "Save changes") }.bottomBar()
+            }.homeStyle().settingsError($errorText)
+        }.tint(Color.credBlue)
+    }
+}
+
+extension View {
+    func settingsError(_ message: Binding<String>) -> some View {
+        alert("CRED", isPresented: Binding(get: { !message.wrappedValue.isEmpty },
+              set: { if !$0 { message.wrappedValue = "" } })) {
+            Button("OK") { message.wrappedValue = "" }
+        } message: { Text(message.wrappedValue) }
+    }
+}
+
+private struct BrandingForm: View {
+    @Binding var draft: Preferences
+    @State private var photo: PhotosPickerItem?
+    @State private var errorText = ""
+
+    var body: some View {
+        Form {
+            Section("Business branding") {
+                TextField("Business name", text: $draft.business.name)
+                if let bytes = draft.business.logo, let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(height: 80)
+                    Button("Remove logo", role: .destructive) { draft.business.logo = nil; photo = nil }
+                }
+                PhotosPicker("Choose logo", selection: $photo, matching: .images)
+            }
+            Section("Default inspector") {
+                TextField("Inspector name", text: $draft.inspector).textContentType(.name)
+            }
+            Text("Branding applies to new inspections. Save changes in Settings.")
+        }.navigationTitle("Business branding").settingsError($errorText)
+            .task(id: photo) {
+                guard let photo else { return }
+                do {
+                    guard let bytes = try await photo.loadTransferable(type: Data.self),
+                          let image = UIImage(data: bytes), image.size.width > 0, image.size.height > 0 else {
+                        throw SettingsError.logo
+                    }
+                    let scale = min(1, 512 / max(image.size.width, image.size.height))
+                    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    try Task.checkCancellation()
+                    draft.business.logo = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in
+                        image.draw(in: CGRect(origin: .zero, size: size))
+                    }
+                } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+            }
+    }
+}
+
+private struct SignatureSetting: View {
+    @Binding var data: Data?
+    @State private var pad = PKCanvasView()
+    @Environment(\.dismiss) private var dismiss
+    @State private var errorText = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Draw your signature. You can choose to use it when approving a report.")
+            SignatureCanvas(pad: pad).frame(height: 180).outlined()
+            Button("Clear") { pad.drawing = PKDrawing() }
+            if data != nil {
+                Button("Remove saved signature", role: .destructive) { data = nil; dismiss() }
+            }
+            Spacer()
+            Button {
+                guard pad.drawing.bounds.width > 8, !pad.drawing.strokes.isEmpty else {
+                    errorText = "Draw a signature first."; return
+                }
+                data = pad.drawing.dataRepresentation()
+                dismiss()
+            } label: { ActionFace(label: "Use signature") }
+        }.padding().navigationTitle("Signature").settingsError($errorText)
+            .onAppear { if let data, let drawing = try? PKDrawing(data: data) { pad.drawing = drawing } }
+    }
+}

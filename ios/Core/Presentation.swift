@@ -44,7 +44,7 @@ extension Inspection {
     }
 
     var readyForApproval: Bool {
-        !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && missing.isEmpty &&
+        !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photosComplete && missing.isEmpty &&
         !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
     }
 }

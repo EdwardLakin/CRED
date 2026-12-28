@@ -3,11 +3,25 @@ import Speech
 import AVFoundation
 
 @MainActor
+final class VoiceMeter: ObservableObject {
+    @Published private(set) var bars = Array(repeating: CGFloat(4), count: 19)
+    private var lastUpdate = Date.distantPast
+
+    func add(_ peak: Float) {
+        guard Date().timeIntervalSince(lastUpdate) > 0.055 else { return }
+        lastUpdate = Date()
+        bars = Array(bars.dropFirst()) + [4 + 26 * min(1, CGFloat(peak) * 5)]
+    }
+}
+
+@MainActor
 final class Voice: ObservableObject {
     @Published var recording = false
     @Published var partial = ""
     @Published var status = ""
     @Published private(set) var handsFree = false
+    let meter = VoiceMeter()
+    var wake = WakeWord.cred
     private let speaker = AVSpeechSynthesizer()
     private var silence: Task<Void, Never>?
     private var recycle: Task<Void, Never>?
@@ -86,12 +100,24 @@ final class Voice: ObservableObject {
         let buffer = SFSpeechAudioBufferRecognitionRequest()
         buffer.requiresOnDeviceRecognition = true
         buffer.shouldReportPartialResults = true
-        buffer.contextualStrings = ["CRED", "Hydraulics", "Hour meter", "Add finding", "Save item"]
+        buffer.contextualStrings = [wake.rawValue, "Hydraulics", "Hour meter", "Add finding", "Save item"]
         request = buffer
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { samples, _ in buffer.append(samples) }
+        let monitor = handsFree
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] samples, _ in
+            buffer.append(samples)
+            guard monitor, let channel = samples.floatChannelData?[0] else { return }
+            var peak: Float = 0
+            for index in stride(from: 0, to: Int(samples.frameLength), by: 8) {
+                peak = max(peak, abs(channel[index]))
+            }
+            Task { @MainActor [weak self, peak] in
+                guard let self, self.token == current else { return }
+                self.meter.add(peak)
+            }
+        }
         tapped = true
         if !engine.isRunning { try engine.start() }
-        status = handsFree ? "Listening for CRED…" : "Listening…"
+        status = handsFree ? "Listening for \(wake.rawValue)…" : "Listening…"
         task = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
             let done = result?.isFinal == true
@@ -125,7 +151,7 @@ final class Voice: ObservableObject {
     }
 
     private func process() {
-        let intent = VoiceIntent.parse(partial, prompted: Date() < promptedUntil)
+        let intent = VoiceIntent.parse(partial, prompted: Date() < promptedUntil, wake: wake)
         partial = ""
         promptedUntil = .distantPast
         token = UUID()
@@ -175,6 +201,7 @@ final class Voice: ObservableObject {
         recycle?.cancel()
         speaker.stopSpeaking(at: .immediate)
         if handsFree { partial = "" }
+        initialReply = nil
         handsFree = false
         promptedUntil = .distantPast
         handler = nil

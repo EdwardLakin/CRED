@@ -4,6 +4,7 @@ import PDFKit
 
 struct ApproveScreen: View {
     let job: Inspection
+    let savedSignature: Data?
     let finish: (Inspection) throws -> Void
     @State private var pad = PKCanvasView()
     @State private var name = ""
@@ -12,8 +13,9 @@ struct ApproveScreen: View {
     @State private var failure = ""
     @FocusState private var editingName: Bool
 
-    init(job: Inspection, finish: @escaping (Inspection) throws -> Void) {
+    init(job: Inspection, savedSignature: Data?, finish: @escaping (Inspection) throws -> Void) {
         self.job = job
+        self.savedSignature = savedSignature
         self.finish = finish
         _name = State(initialValue: job.inspector)
     }
@@ -55,6 +57,9 @@ struct ApproveScreen: View {
                         HStack {
                             Text("Signature").font(.title3.bold())
                             Spacer()
+                            if let savedSignature, let drawing = try? PKDrawing(data: savedSignature) {
+                                Button("Use saved") { pad.drawing = drawing; confirmed = false }.foregroundStyle(Color.credBlue)
+                            }
                             Button("Clear") { pad.drawing = PKDrawing(); confirmed = false }
                                 .foregroundStyle(Color.credBlue)
                         }
@@ -99,9 +104,10 @@ struct ApproveScreen: View {
     }
 }
 
-private struct SignatureCanvas: UIViewRepresentable {
+struct SignatureCanvas: UIViewRepresentable {
     let pad: PKCanvasView
     func makeUIView(context: Context) -> PKCanvasView {
+        pad.overrideUserInterfaceStyle = .light
         pad.drawingPolicy = .anyInput
         pad.tool = PKInkingTool(.pen, color: .black, width: 3)
         pad.backgroundColor = .white

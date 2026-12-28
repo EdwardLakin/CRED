@@ -48,6 +48,8 @@ struct Inspection: Codable, Identifiable, Equatable {
     var findings: [Finding] = []
     private(set) var reviewed = false
     var template: Template?
+    var checklist: Checklist?
+    var business: Business?
     private(set) var signature: Signature?
     mutating func sign(_ png: Data) {
         guard canSign, !png.isEmpty else { return }
@@ -56,7 +58,7 @@ struct Inspection: Codable, Identifiable, Equatable {
     }
     var reviewable: Bool {
         !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        missing.isEmpty && (kind == .general || (canSign && signature != nil)) &&
+        photosComplete && missing.isEmpty && (kind == .general || (canSign && signature != nil)) &&
         !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
     }
     mutating func reorder(_ ordered: [Finding]) {
@@ -86,7 +88,7 @@ struct Inspection: Codable, Identifiable, Equatable {
 
     mutating func approve() { reviewed = reviewable }
     mutating func save(_ finding: Finding) {
-        guard finding.hasEvidence else { return }
+        guard finding.hasEvidence, !needsPhoto || !finding.photoIDs.isEmpty else { return }
         reviewed = false
         signature = nil
         var finding = finding

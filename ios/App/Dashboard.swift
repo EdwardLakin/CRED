@@ -7,6 +7,7 @@ private enum DashboardRoute: Hashable {
 struct HomeHeader: View {
     var back: (() -> Void)? = nil
     var settings: (() -> Void)? = nil
+    var more: AnyView? = nil
 
     var body: some View {
         ZStack {
@@ -18,20 +19,25 @@ struct HomeHeader: View {
                     }.accessibilityLabel("Back")
                 }
                 Spacer()
+                if let more {
+                    Menu { more } label: {
+                        Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                    }.accessibilityLabel("More options")
+                }
                 if let settings {
                     Button(action: settings) {
                         Image(systemName: "gearshape").frame(width: 44, height: 44)
                     }.accessibilityLabel("Settings")
                 }
             }.font(.title2.weight(.medium)).foregroundStyle(Color.credBlue)
-        }.padding(.horizontal, 6).padding(.bottom, 7).background(.white)
+        }.padding(.horizontal, 6).padding(.bottom, 7).background(Color.credSurface)
     }
 }
 
 extension View {
     func homeStyle() -> some View {
         frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(red: 0.94, green: 0.955, blue: 0.98))
+            .background(Color.credPage)
             .foregroundStyle(Color.credInk).buttonStyle(.plain)
             .toolbar(.hidden, for: .navigationBar)
     }
@@ -45,10 +51,12 @@ struct Dashboard: View {
     @State private var query = ""
     @State private var filter = InspectionFilter.all
     @State private var settings = false
+    @State private var preferences = Preferences()
     @AppStorage("cred.defaultInspector") private var defaultInspector = ""
 
     private func load() {
         do {
+            preferences = try archive.loadPreferences(defaultInspector: defaultInspector)
             jobs = try archive.load()
             failure = ""
             ready = true
@@ -59,8 +67,10 @@ struct Dashboard: View {
 
     private func start(_ job: Inspection) throws {
         guard ready else { throw CocoaError(.fileReadUnknown) }
+        var job = job
+        job.business = preferences.business
         try archive.insert(job, into: &jobs)
-        if defaultInspector.isEmpty { defaultInspector = job.inspector }
+        if preferences.inspector.isEmpty { defaultInspector = job.inspector; preferences.inspector = job.inspector }
         query = ""
         filter = .all
         path = [.workspace(job.id)]
@@ -69,7 +79,7 @@ struct Dashboard: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                HomeHeader(settings: { settings = true })
+                HomeHeader(settings: { settings = true }).disabled(!ready)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Inspections").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -96,18 +106,27 @@ struct Dashboard: View {
                 .navigationDestination(for: DashboardRoute.self) { route in
                     switch route {
                     case .newInspection:
-                        NewInspectionScreen(inspector: defaultInspector, start: start)
+                        NewInspectionScreen(inspector: preferences.inspector, templates: preferences.templates, start: start)
                     case .workspace(let id):
                         if let index = jobs.firstIndex(where: { $0.id == id }) {
-                            Workspace(jobs: $jobs, index: index)
+                            Workspace(jobs: $jobs, index: index, preferences: preferences)
                         }
                     }
                 }
                 .task { if !ready { load() } }
-                .sheet(isPresented: $settings) {
-                    InspectorSettings(name: $defaultInspector)
+                .fullScreenCover(isPresented: $settings) {
+                    CredSettings(draft: preferences, persistTemplates: { templates in
+                        var next = preferences
+                        next.templates = templates
+                        try archive.writePreferences(next)
+                        preferences = next
+                    }) { next in
+                        try archive.writePreferences(next)
+                        preferences = next
+                        defaultInspector = next.inspector
+                    }
                 }
-        }.preferredColorScheme(.light).tint(Color.credBlue)
+        }.preferredColorScheme(preferences.appearance.scheme).tint(Color.credBlue)
     }
 
     @ViewBuilder private var searchControls: some View {
@@ -184,27 +203,7 @@ private struct InspectionCard: View {
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.credMuted)
-        }.padding(9).background(.white, in: RoundedRectangle(cornerRadius: 12)).outlined()
+        }.padding(9).background(Color.credSurface, in: RoundedRectangle(cornerRadius: 12)).outlined()
             .contentShape(Rectangle()).accessibilityElement(children: .combine)
-    }
-}
-
-private struct InspectorSettings: View {
-    @Binding var name: String
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Default inspector") {
-                    TextField("Inspector name", text: $name).textContentType(.name)
-                }
-                Text("New inspections use this name. You can change it for each report.")
-            }.navigationTitle("Settings")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { name = name.trimmingCharacters(in: .whitespacesAndNewlines); dismiss() }
-                    }
-                }
-        }.presentationDetents([.medium, .large])
     }
 }

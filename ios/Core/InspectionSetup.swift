@@ -7,7 +7,7 @@ enum InspectionFilter: String, CaseIterable {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return jobs.filter { job in
             if self != .all && job.isApproved != (self == .approved) { return false }
-            return term.isEmpty || [job.asset, job.customer, job.inspector, job.kind.rawValue]
+            return term.isEmpty || [job.asset, job.customer, job.inspector, job.templateTitle]
                 .contains { $0.localizedStandardContains(term) }
         }.sorted { $0.date > $1.date }
     }
@@ -26,6 +26,7 @@ extension Inspection {
 
 struct InspectionSetup {
     var template = Template.general
+    var checklist: Checklist?
     var asset = ""
     var customer = ""
     var inspector = ""
@@ -42,6 +43,7 @@ struct InspectionSetup {
         guard canStart else { return nil }
         var job = Inspection(asset: clean(asset), customer: clean(customer), inspector: clean(inspector))
         job.template = template
+        if template == .general { job.checklist = checklist }
         return job
     }
 }
