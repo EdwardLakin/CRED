@@ -1,0 +1,55 @@
+# CRED | Native inspection and reporting plan
+
+27 December 2026 · Source baseline 3a48caa1 (main, PR #381)
+
+## Decision
+
+Keep the web workspace and its customer links running. Add a SwiftUI iPhone and iPad client in this repository. Start with the Essentials field workflow. Keep complex investigations, team administration and template design available on the web. Use the same organization, evidence IDs, access rules and report snapshot for both clients when connected. No separate billing catalog, Shop dependency or production migrations in the preview.
+
+A field test should start with an asset, capture an observation and photos under that asset, confirm the inspector's words and rating, and produce a reviewed document before leaving the site. Measure time from first capture to approved PDF, corrections per dictated finding, missing photos, duplicate uploads and recovery after interruption. Never record evidence or speech content in analytics.
+
+## Repository audit
+
+This is a source and unit-test audit. Deployment, live database policies, secrets, paid subscriptions, actual mail delivery and device performance remain unverified. The September snapshot in docs/STATE.md is historical. Verify current environments independently before rollout.
+
+| Area | Evidence in main | Consequence for iOS |
+| --- | --- | --- |
+| Client | package.json, app/, scripts/generate-offline-sw.mjs, e2e/ | Next.js PWA with offline browser assets. No tracked Swift target found. Browser storage does not transfer to an installed app. Keep the PWA available to flush pending work. |
+| Capture and speech | src/features/capture/components/AddCaptureForm.tsx | Photo, audio intake, browser SpeechRecognition and typed fallback already exist. Native audio sessions, command targeting, interruption recovery and hands-free operation need their own implementation. |
+| Inspection structure | src/features/templates/types.ts, src/features/capture/guided-workflow.ts | Ten system templates include forklift, fleet PM, trailer, CVIP and general reports. Template requirements, signature rules and guided steps are distinct. Load a versioned snapshot per inspection. |
+| Ratings | src/features/capture/item-severity.ts, supabase/migrations/20260910140000_capture_item_severity.sql | Low, medium, high and critical are human choices. Null stays blank. Keep condition or disposition separate if added. |
+| Offline | src/features/offline/{types,queue,sync-engine}.ts, app/api/dashboard/sessions/offline/route.ts, app/api/offline/captures/verify/route.ts | Reuse client IDs, idempotency and verification semantics. OfflineCaptureMetadata carries noteSource and guidedStep but lacks an explicit severity member. Trace severity end to end before assuming parity. |
+| Identity and access | src/lib/supabase/server.ts, src/features/billing/{public-plans,feature-gates}.ts, src/features/usage/ | Browser cookies and server actions need a native authentication path. Public tiers are Essentials, Professional and Investigation. Legacy Stripe keys persist. Do not copy older README labels into the app. |
+| Reports | src/features/reports/{actions,approval-state,final-report-snapshot}.ts, src/features/reports/export/executive-pdf.ts, app/api/dashboard/sessions/[id]/report-pdf/route.ts | Drafting, review, approval invalidation, printable and PDF paths exist. Check every delivery path against the same approved revision. Reuse server rendering for connected reports. |
+| Delivery | docs/REVIEW_AND_DELIVERY_GATE.md, src/features/evidence/deliverables/share.ts, src/features/branding/, src/features/signatures/ | Web email, sharing, branding and signature flows exist. Evidence deliverable links support expiry and disabling. Check each report type separately. Local PDF copies cannot be revoked. |
+| Operations | .github/workflows/, tests/, docs/STATE.md | Local web suite excludes integration tests. Verify credentials and actual executed test counts on the test project. Confirm monitoring, sender setup, storage limits and migration history before release. |
+
+## What this branch implements
+
+Local engineering preview for fictional data only. iOS 17+, English (US) on-device speech on supported devices, explicit microphone control, typed fallback, general inspection with asset ID, camera and library photos, editable findings, local JSON and JPEG files, review confirmation and an independent CRED PDF via the system share sheet. A leading “severity high” command proposes a rating. Ordinary text stays literal. Applying and saving are manual. Editing a saved finding invalidates review. Missing photos block export.
+
+The preview has no account boundary or organization controls. It stores saved findings and the last applied transcript on the device. Unapplied speech and unsaved edits can be lost if terminated. No recovery queue, photo removal, account sync, server approval, signature enforcement or template fidelity yet. The local renderer is for testing only. Disable local final export for connected workspaces until authorized offline delivery is designed. Do not use this build for customer records or regulatory sign-off.
+
+## Delivery milestones and acceptance gates
+
+Each milestone ends in a reviewable change with tests. Release order follows dependencies. Treat device and backend checks as outstanding until observed.
+
+1. **Native preview and device baseline** (source started here). Generate the project, build without signing, then test on physical iPhone and iPad. Check Dynamic Type, dark mode, split view, permissions, two successive recordings, AirPods, incoming calls and Airplane Mode. Fix photo orientation, long notes, missing images, memory pressure and temporary file cleanup. Pass when a tester can reopen a saved inspection, correct a finding, review and share a readable multipage PDF. Use fake data.
+2. **Identity and workspace isolation.** Configure separate test and production environments, a dedicated bundle ID, callback URLs and Keychain session storage. Validate bearer tokens server-side, derive organization membership and enforce billing, role, seat and usage checks. Use existing business services behind versioned routes. Keep service credentials off the phone. Test expired tokens, removed members, account switching, two organizations and access denied to other users’ photos. Prevent local preview records from silently joining an account.
+3. **Durable evidence and sync.** Replace the preview index with transactional storage, per-account protected media, persisted pending edits and an outbox. Map local UUIDs to session, documentation item and ordered capture IDs. Persist timestamps, source, original transcript, corrections, explicit nullable severity, inclusion and template revision. Upload via authorized private paths. Verify object size, identity and server row before marking synced. Retry transient failures with backoff, pause for auth or quota errors, surface conflicts and retain originals until verified. Test 50 photos offline, force quit at each stage, resume, reconnect twice, and compare web and phone counts, order, ratings and content. Zero loss or duplicates.
+4. **Guided field inspections.** Bring in the template catalog, recent assets and customers, required evidence, units, progress, annotations, retakes, deletion and signatures. Start with general and forklift inspection. Require the forklift unit, hours, fork and chain conditions, hydraulic leaks, capacity plate and inspector signature. Separate missing, captured, reviewed and excluded items. Freeze template revisions for open work. Verify existing web sessions reopen correctly and incomplete required evidence blocks approval.
+5. **Voice-first operation.** Add an opt-in continuous session, spoken prompts, target readback, next or previous item, add note, attach photo, measurement with units, change severity, undo and repeat. Example sequence “Hydraulics, oil at left cylinder” → confirm target → “Severity high” → attach photo → “Next missing item.” Resolve ambiguous assets and numbers through confirmation. Keep manual controls equivalent. Never send, sign or approve through unconfirmed speech. Evaluate shared ProFixIQ audio patterns independently before reuse. Test noise, accents, headset changes, music ducking and interruptions. Require zero wrong-asset writes in the scripted suite. Evaluate locked-screen behavior separately on device.
+6. **Report parity and delivery.** Feed verified evidence to existing draft processing. Keep AI suggestions separate from inspector statements. Show source photos and changes alongside the draft. Apply branding, signatures, redactions, exclusions and outstanding-item checks. Bind approval to an immutable revision, invalidate on edits and enforce delivery server-side. Download approved PDFs, support expiring links, revocation and email receipts. Queue draft work offline. Require fresh approval after conflict. Compare web and native outputs for the same fixture and prove draft, excluded and cross-tenant evidence cannot leak.
+7. **Pilot and release.** Verify entitlements against current Stripe mappings, investigate purchase requirements before adding native checkout, and complete retention, deletion, privacy disclosures and accessibility testing. Establish crash reports without customer data. Configure an isolated signing profile and internal TestFlight group. Run a small equipment-inspector pilot first. Expand to property walkthroughs and damage reports after validating their templates. Release only after restore, rollback, offline recovery, delivery and account isolation pass. Stop rollout on missing evidence, unauthorized access or incorrect reports. Preserve web access and pending outbox data during rollback.
+
+## Verification and handoff
+
+Run from ios/ on macOS with Xcode and XcodeGen installed. The preview bundle identifier is provisional. No signing assets or CI spending are required for local simulator compilation.
+
+~~~sh
+swift test
+xcodegen generate
+xcodebuild -project CRED.xcodeproj -scheme CRED -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+~~~
+
+Use the root npm test command for web regression coverage. Run integration and browser suites against isolated test infrastructure before enabling connected writes. At branch creation 508 web tests and four Swift core tests passed on Linux. Swift frontend parsing covered the app sources. Parsing cannot type-check Apple frameworks, prove an Xcode build or validate speech, camera and PDF behavior.

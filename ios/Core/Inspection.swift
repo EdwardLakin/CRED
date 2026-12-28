@@ -1,0 +1,73 @@
+import Foundation
+
+enum Severity: String, Codable, CaseIterable {
+    case low, medium, high, critical
+}
+
+struct Finding: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var note = ""
+    var severity: Severity?
+    var photoIDs: [UUID] = []
+    var transcript: String?
+    var hasEvidence: Bool {
+        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photoIDs.isEmpty
+    }
+
+    // Only a leading command can propose a rating. The editor shows it before save.
+    mutating func dictate(_ words: String) {
+        let input = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { return }
+        transcript = input
+        var addition = input
+        for rating in Severity.allCases {
+            let prefix = "severity " + rating.rawValue
+            if input.lowercased().hasPrefix(prefix) {
+                let tail = input.dropFirst(prefix.count)
+                guard tail.isEmpty || tail.first!.isWhitespace || tail.first!.isPunctuation else { break }
+                severity = rating
+                addition = String(tail.drop { $0.isWhitespace || ",.:;".contains($0) })
+                break
+            }
+        }
+        if !addition.isEmpty { note += (note.isEmpty ? "" : "\n") + addition }
+    }
+}
+
+struct Inspection: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var asset: String
+    var customer: String
+    var inspector: String
+    var date = Date()
+    var findings: [Finding] = []
+    private(set) var reviewed = false
+    var reviewable: Bool {
+        !asset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !findings.isEmpty && findings.allSatisfy(\.hasEvidence)
+    }
+    mutating func approve() { reviewed = reviewable }
+    mutating func save(_ finding: Finding) {
+        guard finding.hasEvidence else { return }
+        reviewed = false
+        if let index = findings.firstIndex(where: { $0.id == finding.id }) {
+            findings[index] = finding
+        } else { findings.append(finding) }
+    }
+}
+
+struct Archive {
+    let directory: URL
+    var index: URL { directory.appendingPathComponent("inspections-v1.json") }
+    func photo(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".jpg") }
+
+    func load() throws -> [Inspection] {
+        guard FileManager.default.fileExists(atPath: index.path) else { return [] }
+        return try JSONDecoder().decode([Inspection].self, from: Data(contentsOf: index))
+    }
+
+    func write(_ items: [Inspection]) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(items).write(to: index, options: [.atomic, .completeFileProtection])
+    }
+}
