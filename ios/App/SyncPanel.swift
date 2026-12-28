@@ -68,19 +68,32 @@ final class SyncProgress: ObservableObject {
     }
 
     @Published var trigger = 0
+    @Published var reports: [SessionChoice] = []
+    @Published var loadedIndex = false
     @Published var choices: [SessionChoice] = []
     @Published var blocked = false
+    var refresh = RefreshPolicy()
     private let monitor = NWPathMonitor()
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
-            if path.status == .satisfied { Task { @MainActor in self?.trigger += 1 } }
+            let available = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, self.refresh.networkChanged(available: available) else { return }
+                self.trigger += 1
+            }
         }
         monitor.start(queue: DispatchQueue(label: "com.profixiq.cred.network"))
     }
     deinit { monitor.cancel() }
 
-    func retry() { problems = [:]; blocked = false; trigger += 1 }
+    func retry() {
+        refresh.invalidate()
+        problems = [:]
+        blocked = false
+        message = "Checking workspace…"
+        trigger += 1
+    }
 
     func sync(account: LinkedWorkspace, archive: Archive, jobs: Binding<[Inspection]>,
               preferences: Binding<Preferences>? = nil, canApply: () -> Bool, importing: UUID? = nil) async -> Bool {
@@ -89,9 +102,11 @@ final class SyncProgress: ObservableObject {
         defer { running = false }
         let api = WorkspaceAPI(account)
         do {
-            message = "Checking workspace…"
+            let quiet = loadedIndex && message == "Workspace synced" && importing == nil
+            if !quiet { message = importing == nil ? "Checking workspace…" : "Downloading inspection…" }
             if let importing {
                 let remote = try await api.read(importing)
+                guard remote.id == importing else { throw SyncFailure.conflict }
                 var seed = Inspection(id: remote.id, asset: remote.title, customer: remote.customer,
                     inspector: "", date: Date(timeIntervalSince1970: Double(remote.date)/1000))
                 seed.business = try archive.loadPreferences(defaultInspector: "").business
@@ -102,7 +117,12 @@ final class SyncProgress: ObservableObject {
                 message = "Downloaded for offline use"
                 return true
             }
-            choices = try await api.list()
+            let drafts = try await api.list()
+            let approved = try await api.list(approved: true)
+            try Task.checkCancellation()
+            choices = drafts
+            reports = approved
+            loadedIndex = true
             let queue = jobs.wrappedValue.sorted { $0.needsSync && !$1.needsSync }
             for job in queue {
                 try Task.checkCancellation()
@@ -113,7 +133,7 @@ final class SyncProgress: ObservableObject {
                         problems[job.id] = "Resume the unsaved item before syncing."
                         continue
                     }
-                    message = "Syncing " + job.asset
+                    if !quiet || job.needsSync { message = "Syncing " + job.asset }
                     let next = try await api.reconcile(job, archive: archive)
                     try Task.checkCancellation()
                     guard canApply() else { return false }
@@ -129,7 +149,7 @@ final class SyncProgress: ObservableObject {
                 let decision = choice
                 choice = nil
                 settingsConflict = nil
-                settingsStatus = "Checking settings…"
+                if !quiet { settingsStatus = "Checking settings…" }
                 do {
                     let remote = try await api.settings()
                     try Task.checkCancellation()
@@ -170,6 +190,11 @@ final class SyncProgress: ObservableObject {
                 message = SyncFailure.temporary.localizedDescription
             } else {
                 message = error.localizedDescription
+                if (error as? SyncFailure) == .access {
+                    choices = []
+                    reports = []
+                    loadedIndex = false
+                }
                 blocked = importing == nil
             }
             return false

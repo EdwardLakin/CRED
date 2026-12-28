@@ -1,7 +1,8 @@
+import PDFKit
 import SwiftUI
 
 private enum DashboardRoute: Hashable {
-    case newInspection, workspace(UUID)
+    case newInspection, workspace(UUID), device(UUID)
 }
 
 struct HomeHeader: View {
@@ -50,6 +51,12 @@ struct Dashboard: View {
     @State private var panel = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.inspectionArchive) private var archive
+    @State private var localJobs: [Inspection] = []
+    @State private var localPreferences = Preferences()
+    @State private var localError = ""
+    @State private var opening: UUID?
+    @State private var preview: PDFDocument?
+    @State private var openError = ""
     @State private var jobs: [Inspection] = []
     @State private var path: [DashboardRoute] = []
     @State private var ready = false
@@ -64,6 +71,13 @@ struct Dashboard: View {
         do {
             preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
             jobs = try archive.load()
+            if account != nil {
+                do {
+                    localPreferences = try deviceArchive.loadPreferences(defaultInspector: defaultInspector)
+                    localJobs = try deviceArchive.load()
+                    localError = ""
+                } catch { localError = "Could not open device-only inspections." }
+            }
             failure = ""
             ready = true
         } catch {
@@ -95,7 +109,7 @@ struct Dashboard: View {
                         if ready {
                             Button { panel = true } label: {
                                 HStack {
-                                    if sync.running { ProgressView().controlSize(.small) }
+                                    if sync.running && sync.message != "Workspace synced" { ProgressView().controlSize(.small) }
                                     else { Image(systemName: account == nil ? "iphone" : "icloud") }
                                     Text(account == nil ? "Saved on this device" : (sync.message.isEmpty ? "Saved locally" : sync.message))
                                         .lineLimit(2)
@@ -118,10 +132,18 @@ struct Dashboard: View {
                     ActionFace(label: "New inspection", icon: "plus")
                 }.bottomBar().disabled(!ready).opacity(ready ? 1 : 0.45)
             }.homeStyle()
+                .disabled(opening != nil)
+                .reportPreview($preview)
+                .settingsError($openError)
                 .navigationDestination(for: DashboardRoute.self) { route in
                     switch route {
                     case .newInspection:
                         NewInspectionScreen(inspector: preferences.inspector, templates: preferences.templates, start: start)
+                    case .device(let id):
+                        if let index = localJobs.firstIndex(where: { $0.id == id }) {
+                            Workspace(jobs: $localJobs, index: index, preferences: localPreferences, account: nil)
+                                .environment(\.inspectionArchive, deviceArchive)
+                        }
                     case .workspace(let id):
                         if let index = jobs.firstIndex(where: { $0.id == id }) {
                             Workspace(jobs: $jobs, index: index, preferences: preferences, account: account)
@@ -134,7 +156,9 @@ struct Dashboard: View {
                 }
                 .task(id: SyncTrigger(active: ready && phase == .active && path.isEmpty && !settings, tick: sync.trigger)) {
                     guard let account, ready, phase == .active, path.isEmpty, !settings else { return }
-                    var delay = 3
+                    let wait = jobs.contains(where: { $0.needsSync }) ? 0 : sync.refresh.wait(at: ProcessInfo.processInfo.systemUptime)
+                    if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                    var delay = 15
                     while !Task.isCancelled {
                         if sync.running {
                             try? await Task.sleep(for: .seconds(1))
@@ -144,21 +168,27 @@ struct Dashboard: View {
                         let ok = await sync.sync(account: account, archive: archive, jobs: $jobs, preferences: $preferences,
                                                 canApply: { path.isEmpty && !settings && phase == .active })
                         if Task.isCancelled { return }
+                        if ok { sync.refresh.finished(at: ProcessInfo.processInfo.systemUptime) }
                         try? await Task.sleep(for: .seconds(ok ? 300 : delay))
-                        delay = ok ? 3 : min(180, delay * 2)
+                        delay = ok ? 15 : min(180, delay * 2)
                     }
                 }
                 .onChange(of: path) { _, route in
-                    if route.isEmpty { sync.problems = [:]; sync.trigger += 1 }
+                    if route.isEmpty {
+                        sync.problems = [:]
+                        if jobs.contains(where: { $0.needsSync }) { sync.refresh.invalidate() }
+                    }
                 }
                 .fullScreenCover(isPresented: $settings) {
                     CredSettings(draft: preferences, persistTemplates: { templates in
                         var next = preferences
                         next.templates = templates
                         try archive.writePreferences(next)
+                        sync.refresh.invalidate()
                         preferences = next
                     }) { next in
                         try archive.writePreferences(next)
+                        sync.refresh.invalidate()
                         preferences = next
                         if account == nil { defaultInspector = next.inspector }
                     }
@@ -183,14 +213,59 @@ struct Dashboard: View {
         }.pickerStyle(.segmented)
     }
 
+    private func openWeb(_ row: SessionChoice, approved: Bool) {
+        guard let account, opening == nil, !sync.running else { return }
+        opening = row.id
+        Task { @MainActor in
+            defer { opening = nil }
+            if approved {
+                do { preview = try await WorkspaceAPI(account).webReport(row.id) }
+                catch { openError = error.localizedDescription }
+            } else {
+                let saved = await sync.sync(account: account, archive: archive, jobs: $jobs,
+                    canApply: { path.isEmpty && !settings && phase == .active }, importing: row.id)
+                if saved && jobs.contains(where: { $0.id == row.id }) {
+                    sync.refresh.invalidate()
+                    path.append(.workspace(row.id))
+                } else {
+                    openError = sync.blocked ? "Open Sync to renew your sign-in." : sync.message
+                }
+            }
+        }
+    }
+
+    private func webCard(_ row: SessionChoice, approved: Bool) -> some View {
+        Button { openWeb(row, approved: approved) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: approved ? "doc.richtext" : "icloud.and.arrow.down")
+                    .font(.title2).foregroundStyle(Color.credBlue).frame(width: 44, height: 48)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.title).font(.headline)
+                    Text(approved ? "Approved · View PDF online" : "Draft · Download and open")
+                        .font(.subheadline).foregroundStyle(Color.credMuted)
+                }
+                Spacer()
+                if opening == row.id { ProgressView() }
+                else { Image(systemName: "chevron.right").foregroundStyle(Color.credMuted) }
+            }.reportCard().contentShape(Rectangle())
+        }.disabled(sync.running)
+    }
+
     private var recent: some View {
         let matches = filter.results(in: jobs, query: query)
+        let local = filter.results(in: localJobs, query: query)
+        let remote = filter.webRows(drafts: sync.choices, approved: sync.reports,
+                                    saved: Set(jobs.map(\.id)), query: query)
         return LazyVStack(alignment: .leading, spacing: 9) {
-            Text("Recent").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            if matches.isEmpty {
-                if jobs.isEmpty {
-                    Text("Start a new inspection to see it here.").foregroundStyle(Color.credMuted)
-                } else {
+            Text(account?.name ?? "Recent").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if matches.isEmpty && remote.isEmpty {
+                if account != nil && !sync.loadedIndex {
+                    Text(sync.running ? "Loading inspections…" : "Open Sync to check workspace access.")
+                        .foregroundStyle(Color.credMuted)
+                } else if filter == .all && query.isEmpty {
+                    Text(account == nil ? "Start a new inspection to see it here." : "No workspace inspections yet.")
+                        .foregroundStyle(Color.credMuted)
+                } else if local.isEmpty {
                     Text("No matching inspections.").foregroundStyle(Color.credMuted)
                     Button("Clear filters") { query = ""; filter = .all }.foregroundStyle(Color.credBlue)
                 }
@@ -200,8 +275,22 @@ struct Dashboard: View {
                     InspectionCard(job: job, state: account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil))
                 }
             }
+            ForEach(remote) { row in
+                webCard(row, approved: sync.reports.contains { $0.id == row.id })
+            }
+            if !localError.isEmpty { Text(localError).foregroundStyle(.red) }
+            if !local.isEmpty {
+                Text("On this iPhone").font(.title2.bold()).padding(.top, 10).accessibilityAddTraits(.isHeader)
+                Text("Saved only on this device.").font(.footnote).foregroundStyle(Color.credMuted)
+                ForEach(local) { job in
+                    Button { path.append(.device(job.id)) } label: {
+                        InspectionCard(job: job, state: nil).environment(\.inspectionArchive, deviceArchive)
+                    }
+                }
+            }
         }
     }
+
 }
 
 private struct InspectionCard: View {

@@ -11,11 +11,6 @@ struct LinkedWorkspace: Codable, Equatable {
     var scope: AccountScope { AccountScope(organizationID: organizationID, userID: userID) }
 }
 
-struct SessionChoice: Codable, Identifiable {
-    let id: UUID
-    let title: String
-}
-
 private struct PhotoUpload: Encodable {
     let id: UUID
     let size: Int
