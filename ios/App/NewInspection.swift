@@ -78,8 +78,8 @@ struct NewInspectionScreen: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Inspection name or unit number").font(.headline)
-                        TextField("Name or unit number", text: $setup.asset)
+                        Text("Inspection name").font(.headline)
+                        TextField(setup.checklist?.name ?? (setup.template == .forklift ? "Forklift 12 or unit number" : "e.g. Rental walkthrough"), text: $setup.asset)
                             .focused($focus, equals: .asset).submitLabel(.next)
                             .onSubmit { focus = .customer }.reportCard()
                     }

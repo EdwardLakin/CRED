@@ -50,7 +50,7 @@ extension Inspection {
 }
 
 enum SaveState: Equatable {
-    case local, pending, synced, signed, attention
+    case local, revision, pending, synced, signed, attention
 
     func isVisibleOnDashboard(for job: Inspection) -> Bool {
         self != .synced || job.isApproved || !job.findings.isEmpty
@@ -59,6 +59,7 @@ enum SaveState: Equatable {
     init(job: Inspection, connected: Bool, problem: Bool) {
         if !connected { self = .local }
         else if problem { self = .attention }
+        else if job.editingRevision { self = .revision }
         else if job.needsSync { self = .pending }
         else if job.signature?.copyID != nil && job.isApproved { self = .signed }
         else { self = .synced }
@@ -66,6 +67,7 @@ enum SaveState: Equatable {
 
     var text: String {
         switch self {
+        case .revision: return "On this iPhone · Syncs after approval"
         case .local: return "Saved on device"
         case .pending: return "Saved on device · Pending sync"
         case .synced: return "Evidence synced"
@@ -76,7 +78,7 @@ enum SaveState: Equatable {
 
     var icon: String {
         switch self {
-        case .local: return "iphone"
+        case .local, .revision: return "iphone"
         case .pending: return "clock"
         case .attention: return "exclamationmark.triangle"
         case .signed, .synced: return "checkmark.circle.fill"

@@ -22,7 +22,22 @@ struct Workspace: View {
     @State private var discardSpoken = false
     @State private var restartVoice = false
     @State private var interruption = VoiceInterruption()
-    var job: Inspection { jobs[index] }
+    @State private var revisionIndex: Int?
+    @State private var confirmEdit = false
+    @State private var revisionError = ""
+    var job: Inspection { jobs[revisionIndex ?? index] }
+
+    private func editApproved() {
+        do {
+            let draft = try archive.revision(of: job)
+            let next = jobs + [draft]
+            try archive.write(next)
+            jobs = next
+            revisionIndex = next.count - 1
+            syncMessage = ""
+            screen = .capture
+        } catch { revisionError = error.localizedDescription }
+    }
     @State private var editing: Finding?
     @StateObject private var command = Voice()
     @Environment(\.scenePhase) private var phase
@@ -30,7 +45,6 @@ struct Workspace: View {
     @State private var checked = false
     @State private var failure = ""
     @State private var pdf: URL?
-    @State private var openedFromDashboard = false
 
     @State private var spokenItem: Finding?
     @State private var snap = false
@@ -141,7 +155,7 @@ struct Workspace: View {
 
     func commit(_ next: Inspection) throws {
         var copy = jobs
-        copy[index] = next
+        copy[revisionIndex ?? index] = next
         try archive.checkFiles(next)
         try archive.write(copy)
         jobs = copy
@@ -324,10 +338,10 @@ struct Workspace: View {
                 switch screen {
                 case .capture: command.stop(); dismiss()
                 case .review: screen = .capture
-                case .export where openedFromDashboard:
+                case .export:
                     if let pdf { Report.discardExport(pdf) }
                     dismiss()
-                case .approve, .export: screen = .review
+                case .approve: screen = .review
                 }
             }) {
                 if handsScreen, let item = spokenItem {
@@ -338,8 +352,10 @@ struct Workspace: View {
                     Button("Open approved PDF") { openApprovedPDF() }
                         .disabled(!checked || busy || recovered != nil)
                 }
-                if screen != .capture {
-                    Button("Return to capture") { openedFromDashboard = false; screen = .capture }
+                if screen == .export {
+                    Button("Edit report") { confirmEdit = true }
+                } else if screen != .capture {
+                    Button("Return to capture") { screen = .capture }
                 }
             }
             switch screen {
@@ -350,7 +366,7 @@ struct Workspace: View {
             case .approve:
                 ApproveScreen(job: job, savedSignature: preferences.signature, finish: approve)
             case .export:
-                if let pdf { ExportScreen(job: job, file: pdf, syncMessage: syncMessage) }
+                if let pdf { ExportScreen(job: job, file: pdf, syncMessage: syncMessage, edit: { confirmEdit = true }) }
             }
             if screen != .approve && !handsScreen { footer.bottomBar().disabled(!checked) }
         }
@@ -358,6 +374,12 @@ struct Workspace: View {
         .foregroundStyle(Color.credInk).tint(Color.credBlue)
         .buttonStyle(.plain)
         .toolbar(.hidden, for: .navigationBar)
+        .settingsError($revisionError)
+        .confirmationDialog("Edit this report?", isPresented: $confirmEdit, titleVisibility: .visible) {
+            Button("Create editable revision", action: editApproved)
+        } message: {
+            Text("The signed original stays unchanged. Edit items and photos in Capture, then review and approve again.")
+        }
         .alert("Inspection details", isPresented: $details) {
             Button("Done", role: .cancel) {}
         } message: {
@@ -415,7 +437,7 @@ struct Workspace: View {
             do {
                 recovered = try archive.pendingDraft(for: job)
                 checked = true
-                if recovered == nil && job.isApproved { openApprovedPDF(fromDashboard: true) }
+                if recovered == nil && job.isApproved { openApprovedPDF() }
             }
             catch { failure = "Could not recover the draft. Editing paused." }
         }
@@ -470,14 +492,13 @@ struct Workspace: View {
         }
     }
 
-    private func openApprovedPDF(fromDashboard: Bool = false) {
+    private func openApprovedPDF() {
         do {
             command.stop()
             try archive.checkFiles(job)
             let file = try Report.export(job, archive: archive)
             if let pdf { Report.discardExport(pdf) }
             pdf = file
-            openedFromDashboard = fromDashboard
             screen = .export
             failure = ""
         } catch { failure = error.localizedDescription }

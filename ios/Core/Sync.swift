@@ -74,7 +74,7 @@ enum SyncFailure: LocalizedError, Equatable {
 
 extension Inspection {
     var webItems: [WebItem] { findings.map(WebItem.init) }
-    var needsSync: Bool { evidencePending || approvalPending }
+    var needsSync: Bool { !editingRevision && (evidencePending || approvalPending) }
     var evidencePending: Bool {
         guard let web else { return true }
         return web.items.count != findings.count || !zip(web.items,webItems).allSatisfy { $0.matches($1) }

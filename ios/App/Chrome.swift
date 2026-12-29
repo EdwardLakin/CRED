@@ -167,7 +167,7 @@ struct SaveStateLabel: View {
     var body: some View {
         Label(state.text, systemImage: state.icon)
             .foregroundStyle(state == .attention ? Color.primary :
-                                state == .pending || state == .local ? Color.credMuted : Color.credSuccess)
+                                state == .pending || state == .local || state == .revision ? Color.credMuted : Color.credSuccess)
     }
 }
 

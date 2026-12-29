@@ -52,6 +52,8 @@ struct Inspection: Codable, Identifiable, Equatable {
     var business: Business?
     var design: ReportDesign?
     var web: WebSnapshot?
+    var revisionOf: UUID?
+    var editingRevision: Bool { revisionOf != nil && !isApproved && web == nil }
     private(set) var signature: Signature?
     mutating func sign(_ png: Data) {
         guard canSign, !png.isEmpty else { return }
