@@ -21,11 +21,15 @@ struct Workspace: View {
     @State private var handsScreen = false
     @State private var discardSpoken = false
     @State private var restartVoice = false
-    @State private var interruption = VoiceInterruption()
     @State private var revisionIndex: Int?
     @State private var confirmEdit = false
     @State private var revisionError = ""
-    var job: Inspection { jobs[revisionIndex ?? index] }
+    private var storedJob: Inspection { jobs[revisionIndex ?? index] }
+    var job: Inspection { (try? journal?.projected(storedJob)) ?? storedJob }
+    @State private var journal: VoiceJournal?
+    @State private var scope = UUID()
+    @State private var editorResume = false
+    @State private var visible = false
 
     private func editApproved() {
         do {
@@ -34,12 +38,15 @@ struct Workspace: View {
             try archive.write(next)
             jobs = next
             revisionIndex = next.count - 1
+            journal = nil
+            spokenItem = nil
+            waitingForUnlock = false
             syncMessage = ""
             screen = .capture
         } catch { revisionError = error.localizedDescription }
     }
     @State private var editing: Finding?
-    @StateObject private var command = Voice()
+    @ObservedObject var command: Voice
     @Environment(\.scenePhase) private var phase
     @State private var recovered: Recovery?
     @State private var checked = false
@@ -51,12 +58,42 @@ struct Workspace: View {
     @State private var requestingCamera = false
     @State private var waitingForUnlock = false
 
+    private func persistJournal(_ next: VoiceJournal) throws {
+        try archive.writeVoiceJournal(next)
+        journal = next.isEmpty ? nil : next
+        spokenItem = next.pending
+        waitingForUnlock = !next.changes.isEmpty
+    }
+
     func stage(_ item: Finding) throws {
-        spokenItem = item
-        waitingForUnlock = true
+        var next = journal ?? VoiceJournal(inspectionID: job.id)
+        next.pending = item
+        try persistJournal(next)
+    }
+
+    private func flushVoice() {
         guard UIApplication.shared.isProtectedDataAvailable else { return }
-        try archive.checkpoint(Recovery(inspectionID: job.id, item: item, pendingSpeech: ""))
-        waitingForUnlock = false
+        do {
+            var copy = jobs
+            try archive.flushVoiceJournal(job.id, jobs: &copy)
+            jobs = copy
+            journal = try archive.voiceJournal(job.id)
+            spokenItem = journal?.pending
+            waitingForUnlock = !(journal?.changes.isEmpty ?? true)
+        } catch { failure = "Voice items are stored on this device but could not be applied: " + error.localizedDescription }
+    }
+
+    private func bindVoice() {
+        if visible && checked && preferences.voice && screen == .capture && !job.isApproved &&
+            recovered == nil && editing == nil && !snap && !requestingCamera && !details && !confirmEdit && !discardSpoken {
+            command.setContext(scope) { intent in
+                guard visible, screen == .capture, editing == nil, !snap, !requestingCamera, !job.isApproved else {
+                    return "Open an editable inspection to capture items."
+                }
+                handsScreen = true
+                return handle(intent)
+            }
+        } else { command.clearContext(scope) }
     }
 
     func handle(_ intent: VoiceIntent) -> String? {
@@ -70,9 +107,9 @@ struct Workspace: View {
                 return "Review your findings."
             case .cancel:
                 guard spokenItem != nil else { return "No pending item." }
-                try archive.clearDraft(job.id)
-                waitingForUnlock = false
-                spokenItem = nil
+                var next = journal ?? VoiceJournal(inspectionID: job.id)
+                next.pending = nil
+                try persistJournal(next)
                 failure = ""
                 return "Draft discarded."
             case .confirm:
@@ -81,20 +118,16 @@ struct Workspace: View {
                     failure = SettingsError.photo.localizedDescription
                     return failure
                 }
-                guard UIApplication.shared.isProtectedDataAvailable else {
-                    return "Unlock to save this item. It is only in memory."
-                }
-                var next = job
-                next.save(draft)
-                try commit(next)
-                waitingForUnlock = false
-                spokenItem = nil
-                do { try archive.clearDraft(job.id) }
-                catch {
-                    failure = "Item saved. Reopen the inspection to clear its draft."
-                    return failure
-                }
+                var next = journal ?? VoiceJournal(inspectionID: job.id, pending: draft)
+                try next.confirm(in: storedJob)
+                try persistJournal(next)
                 failure = ""
+                flushVoice()
+                if waitingForUnlock {
+                    return UIApplication.shared.isProtectedDataAvailable
+                        ? "Item saved on this device, but the report could not update. Check the screen."
+                        : "Item saved on this device. I will update the report when you unlock."
+                }
                 return "Item saved."
             case .named(let name):
                 guard spokenItem == nil else { return "Save or cancel this item first." }
@@ -112,7 +145,6 @@ struct Workspace: View {
                     failure = "Open the app on a device with a camera."
                     return failure
                 }
-                interruption.cancel()
                 restartVoice = command.handsFree
                 command.stop()
                 requestingCamera = true
@@ -120,13 +152,17 @@ struct Workspace: View {
                     let allowed = await AVCaptureDevice.requestAccess(for: .video)
                     requestingCamera = false
                     if allowed && phase == .active && handsScreen { snap = true }
-                    else { failure = "Camera unavailable. Check camera permissions and restart voice." }
+                    else {
+                        failure = "Camera unavailable. Check camera permissions."
+                        bindVoice()
+                        if restartVoice && phase == .active { command.arm() }
+                        restartVoice = false
+                    }
                 }
                 return nil
             case .unknown: return "Say add finding, add note, take photo, or save item."
             }
             guard let draft = spokenItem else { return nil }
-            if waitingForUnlock { return "Unlock to save. Your draft is only in memory." }
             let rating = draft.severity?.rawValue ?? "unrated"
             let target = draft.step?.rawValue ?? "Finding"
             return "\(target), \(rating). \(draft.note.suffix(160)). Say save item, add note, or take photo."
@@ -151,7 +187,7 @@ struct Workspace: View {
         } catch { failure = error.localizedDescription }
     }
 
-    var busy: Bool { requestingCamera || snap || spokenItem != nil || command.recording || !command.partial.isEmpty }
+    var busy: Bool { requestingCamera || snap || spokenItem != nil || waitingForUnlock || !command.partial.isEmpty }
 
     func commit(_ next: Inspection) throws {
         var copy = jobs
@@ -169,21 +205,31 @@ struct Workspace: View {
     @State private var details = false
 
     private func open(_ mode: Launch, _ item: Finding = Finding()) {
-        launch = mode
-        editing = item
+        guard !waitingForUnlock else { failure = "Unlock to apply your saved voice items first."; return }
+        do {
+            if let pending = spokenItem {
+                try archive.checkpoint(Recovery(inspectionID: job.id, item: pending, pendingSpeech: ""))
+                recovered = try archive.recover(job.id)
+                var next = journal ?? VoiceJournal(inspectionID: job.id)
+                next.pending = nil
+                try persistJournal(next)
+            }
+            editorResume = command.handsFree
+            command.clearContext(scope)
+            command.stop()
+            launch = mode
+            editing = item
+        } catch { failure = error.localizedDescription }
     }
 
     private func startVoice() {
-        interruption.cancel()
         failure = ""
         handsScreen = true
-        command.wake = preferences.wake
-        command.listen(handle)
+        bindVoice()
+        command.arm()
     }
 
     private func leaveVoice() {
-        interruption.cancel()
-        command.stop()
         handsScreen = false
         restartVoice = false
     }
@@ -194,7 +240,7 @@ struct Workspace: View {
                          takePhoto: { _ = handle(.photo) },
                          toggle: { if command.handsFree { command.stop("Paused") } else { startVoice() } },
                          edit: {
-                             if let item = spokenItem { leaveVoice(); open(.edit, item) }
+                             if let item = spokenItem { open(.edit, item) }
                          }, save: { _ = handle(.confirm) })
     }
 
@@ -212,10 +258,10 @@ struct Workspace: View {
             if let pending = spokenItem {
                 Text(pending.displayTitle).bold()
                 Text(pending.note)
-                if waitingForUnlock { Text("Draft only in memory. Unlock and save.").foregroundStyle(.orange) }
+                if waitingForUnlock { Text("Saved voice items will apply when unlocked.").foregroundStyle(.orange) }
                 Text(pending.countLabel + " · " + (pending.severity?.rawValue ?? "Unrated"))
                 AdaptiveRow {
-                    Button("Edit item") { command.stop(); open(.edit, pending) }
+                    Button("Edit item") { open(.edit, pending) }
                     Button("Save item") { _ = handle(.confirm) }
                     Button("Discard", role: .destructive) { discardSpoken = true }
                 }.buttonStyle(.bordered)
@@ -279,7 +325,7 @@ struct Workspace: View {
             Button { screen = .approve } label: { ActionFace(label: "Continue to Approve", forward: true) }
                 .disabled(!job.readyForApproval).opacity(job.readyForApproval ? 1 : 0.45)
         } else {
-            Button { command.stop(); screen = .review } label: { ActionFace(label: job.reviewLabel, forward: true) }
+            Button { screen = .review } label: { ActionFace(label: job.reviewLabel, forward: true) }
                 .disabled(job.findings.isEmpty || busy).opacity(job.findings.isEmpty || busy ? 0.45 : 1)
         }
     }
@@ -336,7 +382,7 @@ struct Workspace: View {
             CredHeader(stage: screen, back: {
                 if handsScreen { leaveVoice(); return }
                 switch screen {
-                case .capture: command.stop(); dismiss()
+                case .capture: dismiss()
                 case .review: screen = .capture
                 case .export:
                     if let pdf { Report.discardExport(pdf) }
@@ -345,7 +391,7 @@ struct Workspace: View {
                 }
             }) {
                 if handsScreen, let item = spokenItem {
-                    Button("Edit item") { leaveVoice(); open(.edit, item) }
+                    Button("Edit item") { open(.edit, item) }
                 }
                 Button("Inspection details") { details = true }
                 if !handsScreen && screen == .capture && job.isApproved {
@@ -389,17 +435,25 @@ struct Workspace: View {
             Button("Discard item", role: .destructive) { _ = handle(.cancel) }
         }
         .task(id: pendingSync) { await syncSavedEvidence() }
-        .onDisappear { interruption.cancel(); command.stop() }
+        .onAppear { visible = true; bindVoice() }
+        .onDisappear { visible = false; command.clearContext(scope) }
+        .onChange(of: checked) { _, _ in bindVoice() }
+        .onChange(of: details) { _, _ in bindVoice() }
+        .onChange(of: confirmEdit) { _, _ in bindVoice() }
+        .onChange(of: discardSpoken) { _, _ in bindVoice() }
         .onChange(of: screen) { old, new in
+            bindVoice()
             if old == .export && new != .export, let file = pdf {
                 Report.discardExport(file)
                 pdf = nil
             }
         }
         .fullScreenCover(isPresented: $snap, onDismiss: {
-            if phase == .active && restartVoice && handsScreen {
-                command.listen(handle, reply: failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo.")
+            bindVoice()
+            if phase == .active && restartVoice {
+                command.arm(reply: failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo.")
             }
+            restartVoice = false
         }) {
             Camera(automatic: true) { image in
                 receivePhoto(image)
@@ -407,41 +461,33 @@ struct Workspace: View {
             }.ignoresSafeArea()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-            if waitingForUnlock, let draft = spokenItem {
-                do { try stage(draft) } catch { failure = error.localizedDescription }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
-            guard handsScreen, let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-            if type == .began {
-                interruption.begin(listening: command.handsFree)
-                if command.handsFree { command.stop("Voice paused. Repeat the last unfinished command after the call.") }
-            } else if type == .ended {
-                let options = AVAudioSession.InterruptionOptions(rawValue:
-                    event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-                if interruption.end(allowed: options.contains(.shouldResume)), !snap, !requestingCamera {
-                    command.listen(handle, reply: "Voice resumed. Repeat any unfinished command.")
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
-            guard handsScreen, let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-            interruption.cancel()
-            restartVoice = false
-            command.stop("Audio device disconnected. Tap Resume when ready.")
+            flushVoice()
         }
         .task {
             guard !checked else { return }
             do {
-                recovered = try archive.pendingDraft(for: job)
+                journal = try archive.voiceJournal(storedJob.id)
+                if let journal { _ = try journal.projected(storedJob) }
+                spokenItem = journal?.pending
+                waitingForUnlock = !(journal?.changes.isEmpty ?? true)
+                flushVoice()
+                recovered = try archive.pendingDraft(for: storedJob)
+                // The handoff to a manual editor may have crashed between writes.
+                if let recovered, recovered.item == spokenItem, recovered.pendingSpeech.isEmpty,
+                   var next = journal {
+                    next.pending = nil
+                    try persistJournal(next)
+                }
                 checked = true
                 if recovered == nil && job.isApproved { openApprovedPDF() }
             }
             catch { failure = "Could not recover the draft. Editing paused." }
         }
-        .fullScreenCover(item: $editing) { item in
+        .fullScreenCover(item: $editing, onDismiss: {
+            bindVoice()
+            if editorResume && preferences.voice && phase == .active { command.arm() }
+            editorResume = false
+        }) { item in
             Editor(item: item, launch: launch, jobID: job.id, pending: recovered?.pendingSpeech ?? "",
                    cleared: { recovered = nil; spokenItem = nil; waitingForUnlock = false }) { updated in
                 var next = job
@@ -458,7 +504,7 @@ struct Workspace: View {
     // deferred to the dashboard so a remote update never replaces an open editor.
     private var pendingSync: Inspection? {
         guard account != nil, checked, phase == .active, editing == nil, recovered == nil,
-              spokenItem == nil, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
+              spokenItem == nil, !waitingForUnlock, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
         return job
     }
 
@@ -494,7 +540,7 @@ struct Workspace: View {
 
     private func openApprovedPDF() {
         do {
-            command.stop()
+            command.clearContext(scope)
             try archive.checkFiles(job)
             let file = try Report.export(job, archive: archive)
             if let pdf { Report.discardExport(pdf) }

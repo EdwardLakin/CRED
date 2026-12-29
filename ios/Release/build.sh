@@ -7,6 +7,7 @@ echo "CRED build SDK: iOS $sdk"
 [[ "$sdk" == 27.* ]] || { echo "::error::Expected the iOS 27 SDK"; exit 1; }
 swift test
 node Release/icon.mjs
+bash Release/fetch_voice_a_model.sh
 xcodegen generate
 xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

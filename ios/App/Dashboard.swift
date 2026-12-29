@@ -57,6 +57,8 @@ struct Dashboard: View {
     let account: LinkedWorkspace?
     let connect: (LinkedWorkspace?) throws -> Void
     @StateObject private var sync = SyncProgress()
+    @StateObject private var command = Voice()
+    @State private var autoVoiceAttempted = false
     @State private var panel = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.inspectionArchive) private var archive
@@ -81,6 +83,9 @@ struct Dashboard: View {
         do {
             preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
             jobs = try archive.load()
+            var loaded = jobs
+            for job in jobs { try? archive.flushVoiceJournal(job.id, jobs: &loaded) }
+            jobs = loaded
             if account != nil && !sync.loadedIndex {
                 sync.reports = archive.savedReports()
                 sync.cached = Set(sync.reports.map(\.id))
@@ -89,6 +94,9 @@ struct Dashboard: View {
                 do {
                     localPreferences = try deviceArchive.loadPreferences(defaultInspector: defaultInspector)
                     localJobs = try deviceArchive.load()
+                    var loaded = localJobs
+                    for job in localJobs { try? deviceArchive.flushVoiceJournal(job.id, jobs: &loaded) }
+                    localJobs = loaded
                     localError = ""
                 } catch { localError = "Could not open device-only inspections." }
             }
@@ -131,6 +139,23 @@ struct Dashboard: View {
                                     Text(account == nil ? "Connect" : "Sync")
                                     Image(systemName: "chevron.right")
                                 }.font(.subheadline).foregroundStyle(Color.credBlue)
+                            }
+                            if preferences.voice && account != nil {
+                                HStack(spacing: 10) {
+                                    Image(systemName: command.handsFree ? "waveform.and.mic" : "mic.slash")
+                                        .foregroundStyle(command.handsFree ? Color.green : Color.credMuted)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(command.handsFree ? "Hands-free voice on" : "Hands-free voice paused").font(.subheadline.bold())
+                                        Text(command.status.isEmpty ? "Say “CRED”" : command.status)
+                                            .font(.caption).foregroundStyle(Color.credMuted).lineLimit(2)
+                                    }
+                                    Spacer()
+                                    Button(command.handsFree ? "Pause" : "Resume") {
+                                        if command.handsFree { command.stop("Paused") }
+                                        else if !sync.blocked { command.arm() }
+                                    }.font(.subheadline.bold()).foregroundStyle(Color.credBlue)
+                                        .disabled(sync.blocked)
+                                }.reportCard()
                             }
                             searchControls
                             recent
@@ -188,18 +213,21 @@ struct Dashboard: View {
                         NewInspectionScreen(inspector: preferences.inspector, templates: preferences.templates, start: start)
                     case .device(let id):
                         if let index = localJobs.firstIndex(where: { $0.id == id }) {
-                            Workspace(jobs: $localJobs, index: index, preferences: localPreferences, account: nil)
+                            Workspace(jobs: $localJobs, index: index, preferences: localPreferences, account: nil, command: command)
                                 .environment(\.inspectionArchive, deviceArchive)
                         }
                     case .workspace(let id):
                         if let index = jobs.firstIndex(where: { $0.id == id }) {
-                            Workspace(jobs: $jobs, index: index, preferences: preferences, account: account)
+                            Workspace(jobs: $jobs, index: index, preferences: preferences, account: account, command: command)
                         }
                     }
                 }
                 .task { if !ready { load() } }
                 .sheet(isPresented: $panel) {
-                    SyncPanel(account: account, connect: connect, sync: sync, jobs: $jobs)
+                    SyncPanel(account: account, connect: { next in
+                        command.stop()
+                        try connect(next)
+                    }, sync: sync, jobs: $jobs)
                 }
                 .task(id: SyncTrigger(active: ready && phase == .active && path.isEmpty && !settings, tick: sync.trigger)) {
                     guard let account, ready, phase == .active, path.isEmpty, !settings else { return }
@@ -240,7 +268,25 @@ struct Dashboard: View {
                         if account == nil { defaultInspector = next.inspector }
                     }
                 }
-        }.preferredColorScheme(preferences.appearance.scheme).tint(Color.credBlue)
+        }
+        .onChange(of: ready) { _, _ in autoArmVoice() }
+        .onChange(of: phase) { _, _ in autoArmVoice() }
+        .onChange(of: preferences.voice) { _, enabled in
+            if !enabled { command.stop(); autoVoiceAttempted = false }
+            else { autoArmVoice() }
+        }
+        .onChange(of: sync.blocked) { _, blocked in
+            if blocked { command.stop("Renew your sign-in to resume voice."); autoVoiceAttempted = false }
+            else { autoArmVoice() }
+        }
+        .onDisappear { command.stop() }
+        .preferredColorScheme(preferences.appearance.scheme).tint(Color.credBlue)
+    }
+
+    private func autoArmVoice() {
+        guard account != nil, ready, preferences.voice, !sync.blocked, !autoVoiceAttempted, phase == .active else { return }
+        autoVoiceAttempted = true
+        command.arm()
     }
 
     @ViewBuilder private var searchControls: some View {
