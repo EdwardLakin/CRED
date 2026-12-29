@@ -11,7 +11,10 @@ async function request(resource,query={},data) {
     {
       ...(data ? {method:'POST',body:JSON.stringify({data})} : {}),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+payload+'.'+signature},signal:AbortSignal.timeout(15000)})
-  if(!response.ok) throw Error('App Store Connect status '+response.status)
+  if(!response.ok) {
+    const error = (await response.json().catch(()=>({}))).errors?.[0]
+    throw Error('App Store Connect status '+response.status+' '+error?.code+' '+error?.detail?.slice(0,240))
+  }
   if(response.status!==204) return (await response.json()).data
 }
 const [app]=await request('apps',{'filter[bundleId]':bundle})
@@ -36,13 +39,18 @@ for(let attempt=0;attempt<24;attempt++){
     const membership=async()=> (await request('betaGroups/'+group.id+'/builds',{limit:200}))
       .some(b=>b.id===record.id)
     if(!await membership()) {
-      await request('betaGroups/'+group.id+'/relationships/builds',{},[{type:'builds',id:record.id}])
+      try { await request('betaGroups/'+group.id+'/relationships/builds',{},[{type:'builds',id:record.id}]) }
+      catch(e) { console.warn(e.message) }
+      await new Promise(resolve=>setTimeout(resolve,10000))
     }
     console.log('CRED Internal Testing assigned:',await membership())
     const updated=await request('builds/'+record.id+'/buildBetaDetail')
     console.log('Final internal testing:',updated.attributes.internalBuildState)
-    break
+    if(await membership() && updated.attributes.internalBuildState==='IN_BETA_TESTING') process.exit(0)
+    if(attempt>=3) throw Error('Group assignment not verified')
   }
   if(state==='FAILED'||state==='INVALID') break
   await new Promise(resolve=>setTimeout(resolve,15000))
 }
+
+process.exitCode=1
