@@ -57,6 +57,24 @@ final class Voice: ObservableObject {
     private var player: AVAudioPlayerNode?
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
+    private var setup = SpokenInspection()
+    private var launchID: UUID?
+    private var createInspection: ((String) throws -> UUID)?
+
+    func configureHome(_ create: ((String) throws -> UUID)?) {
+        createInspection = create
+        setup = SpokenInspection()
+        if create != nil { launchID = nil }
+        if scope == nil && handsFree && engine?.isRunning == true { resetToWake() }
+    }
+
+    func enterInspection(_ id: UUID) -> Bool {
+        guard launchID == id, handsFree, scope != nil else { return false }
+        launchID = nil
+        speak("Inspection started. What do you see?", expectsAnswer: true)
+        return true
+    }
+
     private var scope: UUID?
     private var handler: ((VoiceIntent) -> String?)?
     private var lifetime = UUID()
@@ -222,7 +240,7 @@ final class Voice: ObservableObject {
         }
         candidate = ""
         partial = ""
-        if !prompt { conversation = CaptureConversation() }
+        if !prompt { conversation = CaptureConversation(); setup = SpokenInspection() }
         prompted = prompt
         commandActive = prompt
         status = handsFree ? (prompt ? "Conversation active…" : "Listening for CRED…") : "Listening…"
@@ -230,7 +248,7 @@ final class Voice: ObservableObject {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["CRED", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
+        request.contextualStrings = ["CRED", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
         gate.replace(request)
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
@@ -300,6 +318,24 @@ final class Voice: ObservableObject {
         guard let intent else { beginRecognition(prompt: false); return }
         if intent == .stop { stop("Voice paused"); return }
         if CaptureConversation.ends(input) { beginRecognition(prompt: false); return }
+        if scope == nil, let createInspection {
+            switch setup.hear(input) {
+            case .ask(let question): speak(question, expectsAnswer: true)
+            case .finish(let message): speak(message, expectsAnswer: false)
+            case .create(let title):
+                do {
+                    launchID = try createInspection(title)
+                    beginRecognition(prompt: false)
+                } catch {
+                    speak("Could not start the inspection. Check the dashboard.", expectsAnswer: false)
+                }
+            }
+            return
+        }
+        if scope != nil, SpokenInspection.requestedType(input) != nil {
+            speak("Return to Inspections to start another report.", expectsAnswer: false)
+            return
+        }
         if intent == .unknown, let context = inspectionContext?() {
             let current = cycle
             let history = conversation.turns
@@ -435,6 +471,8 @@ final class Voice: ObservableObject {
         }
     }
     func stop(_ message: String = "", preserveObserver: Bool = false) {
+        setup = SpokenInspection()
+        launchID = nil
         lifetime = UUID()
         endRecognition()
         renderTask?.cancel()

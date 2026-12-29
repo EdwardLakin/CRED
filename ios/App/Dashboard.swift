@@ -107,6 +107,21 @@ struct Dashboard: View {
         }
     }
 
+    private var canStartByVoice: Bool {
+        ready && account != nil && preferences.voice && !sync.blocked && path.isEmpty &&
+        !settings && !panel && !working && pendingAction == nil && opening == nil && preview == nil && openError.isEmpty
+    }
+
+    private func startByVoice(_ title: String) throws -> UUID {
+        guard canStartByVoice else { throw CocoaError(.userCancelled) }
+        var setup = InspectionSetup()
+        setup.inspector = preferences.inspector
+        setup.asset = title
+        guard let job = setup.makeInspection() else { throw CocoaError(.fileWriteUnknown) }
+        try start(job)
+        return job.id
+    }
+
     private func start(_ job: Inspection) throws {
         guard ready else { throw CocoaError(.fileReadUnknown) }
         var job = job
@@ -146,7 +161,7 @@ struct Dashboard: View {
                                         .foregroundStyle(command.handsFree ? Color.green : Color.credMuted)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(command.handsFree ? "Hands-free voice on" : "Hands-free voice paused").font(.subheadline.bold())
-                                        Text(command.status.isEmpty ? "Say “CRED”" : command.status)
+                                        Text(command.status.isEmpty || command.status == "Listening for CRED…" ? "Say “CRED, start a new house inspection”" : command.status)
                                             .font(.caption).foregroundStyle(Color.credMuted).lineLimit(2)
                                     }
                                     Spacer()
@@ -269,6 +284,9 @@ struct Dashboard: View {
                     }
                 }
         }
+        .onChange(of: canStartByVoice, initial: true) { _, enabled in
+            command.configureHome(enabled ? startByVoice : nil)
+        }
         .onChange(of: ready) { _, _ in autoArmVoice() }
         .onChange(of: phase) { _, _ in autoArmVoice() }
         .onChange(of: preferences.voice) { _, enabled in
@@ -279,7 +297,7 @@ struct Dashboard: View {
             if blocked { command.stop("Renew your sign-in to resume voice."); autoVoiceAttempted = false }
             else { autoArmVoice() }
         }
-        .onDisappear { command.stop() }
+        .onDisappear { command.configureHome(nil); command.stop() }
         .preferredColorScheme(preferences.appearance.scheme).tint(Color.credBlue)
     }
 

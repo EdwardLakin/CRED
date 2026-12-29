@@ -102,6 +102,7 @@ struct Workspace: View {
                 handsScreen = true
                 return handle(intent)
             }
+            if command.enterInspection(job.id) { handsScreen = true }
         } else { command.clearContext(scope) }
     }
 
