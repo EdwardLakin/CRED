@@ -82,6 +82,34 @@ else
     PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$build" archive
   auth+=(-allowProvisioningUpdates)
 fi
+# Match ProFixIQ's static Voice A packaging: never ship redundant framework shells.
+app="$folder/CRED.xcarchive/Products/Applications/CRED.app"
+for framework in SherpaOnnxC onnxruntime; do
+  bundlePath="$app/Frameworks/$framework.framework"
+  [[ -d "$bundlePath" ]] || continue
+  while IFS= read -r -d '' executable; do
+    [[ "$executable" != "$bundlePath/"* ]] || continue
+    if ! file -b "$executable" | grep -q 'Mach-O'; then continue; fi
+    loads="$(xcrun otool -L "$executable")"
+    if grep -Fq "/$framework.framework/$framework " <<< "$loads"; then
+      echo "::error::Refusing to strip dynamically loaded framework $framework"
+      exit 1
+    fi
+  done < <(find "$app" -type f -print0)
+  rm -rf "$bundlePath"
+  echo "Removed redundant statically linked framework shell: $framework"
+done
+if [[ "$signing" == manual ]]; then
+  identity="$(security find-identity -v -p codesigning "$chain" | awk 'NR==1 {print $2}')"
+  [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]]
+  codesign --force --sign "$identity" --keychain "$chain" \
+    --preserve-metadata=identifier,entitlements,requirements,flags --generate-entitlement-der "$app"
+  codesign --verify --deep --strict "$app"
+fi
+# Automatic signing fallback signs the cleaned unsigned archive during export.
+for modelFile in model.onnx voices.bin tokens.txt lexicon-us-en.txt lexicon-zh.txt; do
+  [[ -s "$app/VoiceAModel/$modelFile" ]] || { echo "::error::Missing Voice A model file $modelFile"; exit 1; }
+done
 # Verify the signed product, including the automatic signing fallback.
 appInfo="$folder/CRED.xcarchive/Products/Applications/CRED.app/Info.plist"
 sdkName=$(plutil -extract DTSDKName raw "$appInfo")
