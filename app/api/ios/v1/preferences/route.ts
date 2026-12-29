@@ -59,7 +59,8 @@ export async function POST(req:Request) {
       : snapshot('',{business,inspector,appearance,voice:true,wake:'CRED',templates:[]},true,true)
     if(!('value' in input)) return reply(current)
     if(current.revision!==input.revision) return conflict()
-    const value=input.value
+    // Older apps omit this field. An explicit empty dictionary clears overrides.
+    const value={...input.value, designs:input.value.designs ?? current.value.designs}
     if(value.business.logo && !input.resetBrand) {
       try {
         const image=sharp(Buffer.from(value.business.logo,'base64'),{limitInputPixels:512*512})

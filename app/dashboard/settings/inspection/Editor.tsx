@@ -1,4 +1,5 @@
 'use client'
+import { DesignEditor } from './DesignEditor'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import type { Setup, Snapshot } from '@/features/ios/preferences'
@@ -82,6 +83,7 @@ export default function Editor({userID,organizationID}:{userID:string;organizati
         <label>Wake word<select value={value.wake} onChange={e=>edit(d=>d.wake=e.target.value as Setup['wake'])}><option>CRED</option><option>Inspector</option></select></label>
         <label>App appearance<select value={value.appearance} onChange={e=>edit(d=>d.appearance=e.target.value as Setup['appearance'])}><option>System</option><option>Light</option><option>Dark</option></select></label>
       </section>
+      <DesignEditor value={value} edit={edit}/>
       <h2>Inspection checklists</h2>
       {value.templates.map((t,i)=><section className="card dashboard-grid" key={t.id}>
         <label>Template name<input value={t.name} onChange={e=>edit(d=>d.templates[i].name=e.target.value)}/></label>
