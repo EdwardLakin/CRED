@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import type { createClient } from '@/lib/supabase/server'
 import type { CurrentProfile } from '@/features/auth/server'
 import { requireActiveBillingAccess } from '@/features/billing'
+import { isFreeReportLimitError, FREE_REPORT_LIMIT_MESSAGE } from '@/features/billing/individual-entitlement'
 import { recordUsageEvent, requireUsageAllowance } from '@/features/usage'
 import { revalidateReportWorkflow } from '@/features/reports/approval-state'
 import { checkBytes, evidenceRevision, objectKey, receipt, signedBucket, type Approval } from './receipt'
@@ -76,6 +77,7 @@ export async function signedAction(db:DB, profile:CurrentProfile, sid:string, re
   })
   if (result.error) {
     if (result.error.code==='23505') return null
+    if (isFreeReportLimitError(result.error)) return {error:FREE_REPORT_LIMIT_MESSAGE, code:'free_report_limit'}
     throw new Error('Unable to save signed copy')
   }
   revalidateReportWorkflow(sid)

@@ -14,7 +14,7 @@ function fixture() {
   const tables = {ios_signed_reports:[],documentation_sessions:[], documentation_items:[], capture_items:[]}
   const objects = new Map()
   const usage = []
-  let allow = true
+  let allow = true, limit = false
   const profile = {user_id:userID,organization_id:organizationID,id:owner,role:'inspector',organization:{name:'Demo'}}
   const db = {
     from(name) {
@@ -38,6 +38,7 @@ function fixture() {
         maybeSingle(){if(patch && rows[0]) Object.assign(rows[0],patch);return {data:rows[0]??null}},
         async insert(input){
           const batch=[input].flat()
+          if (name === "ios_signed_reports" && limit) return {error:{code:"P0001",message:"CRED_FREE_REPORT_LIMIT"}}
           if(batch.some(r=>table.some(prev=>prev.id===r.id))) return {error:{code:'23505'}}
           for(const row of batch) table.push({include_in_report:true,review_status:name==='documentation_sessions'?'draft':'unreviewed',updated_at:'v1',...row})
           return {error:null}
@@ -60,6 +61,10 @@ function fixture() {
     '@/lib/supabase/server':{createClient:async()=>db},
   }
   mocks['@/lib/supabase/admin']={createAdminClient:()=>db}
+  const entitlement = {}
+  new Function('require','exports',ts.transpileModule(readFileSync('src/features/billing/individual-entitlement.ts','utf8'),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(require,entitlement)
+  mocks['@/features/billing/individual-entitlement']=entitlement
   for(const part of ['receipt','signed']){
     const mod={}
     const js=ts.transpileModule(readFileSync('src/features/ios/'+part+'.ts','utf8'),
@@ -78,7 +83,7 @@ function fixture() {
     return {status:response.status,...await response.json()}
   }
   const open = () => call('open',{title:'Rental inspection',date:Date.now()})
-  return {open,call,objects,tables,usage,profile,deny:()=>{allow=false}}
+  return {open,call,objects,tables,usage,profile,deny:()=>{allow=false},limit:()=>{limit=true},unlimit:()=>{limit=false}}
 }
 function finding() {
   return {id:randomUUID(),name:'Tile',note:'Cracked',photos:[],severity:'high',voice:true,at:Date.now(),form:false}
@@ -182,6 +187,14 @@ test('signed report verifies both uploads, is retry-safe and goes stale on edit'
   f.objects.set(ticket.ink,Buffer.alloc(ink.length))
   assert.equal((await f.call('approve',{approval})).status,409)
   f.objects.set(ticket.ink,ink)
+  f.limit()
+  const blocked=await f.call('approve',{approval})
+  assert.equal(blocked.status,402)
+  assert.equal(blocked.code,'free_report_limit')
+  assert.match(blocked.error,/three free reports/)
+  assert.equal(f.tables.ios_signed_reports.length,0)
+  assert.equal(f.tables.capture_items.length,1)
+  f.unlimit()
   assert.deepEqual((await f.call('approve',{approval})).approval,approval)
   assert.deepEqual((await f.call('approve',{approval})).approval,approval)
   assert.equal(f.tables.ios_signed_reports.length,1)
