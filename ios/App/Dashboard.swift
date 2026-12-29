@@ -116,8 +116,11 @@ struct Dashboard: View {
         guard canStartByVoice else { throw CocoaError(.userCancelled) }
         var setup = InspectionSetup()
         setup.inspector = preferences.inspector
-        setup.asset = title
-        guard let job = setup.makeInspection() else { throw CocoaError(.fileWriteUnknown) }
+        var profile = AssetProfile.launch(title)
+        setup.asset = profile.map { $0.kind.capitalized + " inspection" } ?? title
+        setup.customer = String((profile?.fields.removeValue(forKey: "Customer") ?? "").prefix(120))
+        guard var job = setup.makeInspection() else { throw CocoaError(.fileWriteUnknown) }
+        job.profile = profile
         try start(job)
         return job.id
     }
@@ -125,6 +128,9 @@ struct Dashboard: View {
     private func start(_ job: Inspection) throws {
         guard ready else { throw CocoaError(.fileReadUnknown) }
         var job = job
+        if job.profile == nil {
+            job.profile = AssetProfile(kind: job.checklist?.name ?? (job.kind == .forklift ? "forklift" : job.asset), pendingSetup: true)
+        }
         preferences.applyingDefaults(to: &job)
         try archive.insert(job, into: &jobs)
         if preferences.inspector.isEmpty {

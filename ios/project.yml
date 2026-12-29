@@ -29,6 +29,7 @@ targets:
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: Listen on-device for CRED after sign-in, including while locked. Pause or disable hands-free voice at any time.
         NSSpeechRecognitionUsageDescription: Recognize CRED commands and convert spoken findings into editable notes on this device.
+        NSLocationWhenInUseUsageDescription: Suggest a property address only when you request it during inspection setup.
         NSCameraUsageDescription: Take inspection photos by button or voice command while CRED is open.
     settings:
       base:

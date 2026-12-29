@@ -20,6 +20,14 @@ extension Archive {
             return id
         }
         do {
+            if var profile = original.profile {
+                profile.cover = try profile.cover.map(duplicate)
+                profile.labels = try profile.labels.map(duplicate)
+                profile.queuedVIN = nil
+                profile.summary = ""
+                profile.summarySource = nil
+                draft.profile = profile
+            }
             draft.findings = try original.findings.map { item in
                 var next = item
                 next.id = UUID()
@@ -46,8 +54,9 @@ extension Archive {
         let voice = try voiceJournal(id)
         try write(remaining)
         jobs = remaining
-        let retained = Set(remaining.flatMap { $0.findings.flatMap(\.requiredFiles) })
-        let files = job.findings.flatMap(\.requiredFiles) + (pending?.item.requiredFiles ?? []) + (voice?.requiredFiles ?? [])
+        let retained = Set(remaining.flatMap { ($0.profile?.files ?? []) + $0.findings.flatMap(\.requiredFiles) })
+        let extra = job.profile?.files ?? []
+        let files = extra + job.findings.flatMap(\.requiredFiles) + (pending?.item.requiredFiles ?? []) + (voice?.requiredFiles ?? [])
         for file in Set(files).subtracting(retained) { try? FileManager.default.removeItem(at: photo(file)) }
         if let copy = job.signature?.copyID { try? FileManager.default.removeItem(at: signedPDF(copy)) }
         try? clearDraft(id)

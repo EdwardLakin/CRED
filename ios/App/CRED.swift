@@ -18,6 +18,9 @@ struct Workspace: View {
     let preferences: Preferences
     let account: LinkedWorkspace?
     @State private var syncMessage = ""
+    @State private var showingAssets = false
+    @State private var assetRequest = ""
+    @State private var didOfferAssets = false
     @State private var handsScreen = false
     @State private var discardSpoken = false
     @State private var restartVoice = false
@@ -85,7 +88,7 @@ struct Workspace: View {
     }
 
     private func bindVoice() {
-        if visible && checked && preferences.voice && screen == .capture && !job.isApproved &&
+        if visible && checked && !showingAssets && preferences.voice && screen == .capture && !job.isApproved &&
             recovered == nil && editing == nil && !snap && !requestingCamera && !details && !confirmEdit && !discardSpoken {
             command.setContext(scope, context: {
                 let recent = job.findings.suffix(4).map { item in
@@ -101,6 +104,12 @@ struct Workspace: View {
                 }
                 handsScreen = true
                 return handle(intent)
+            }
+            command.assetAction = { words in
+                guard !showingAssets, !waitingForUnlock, AssetEditor.recognizes(words) else { return false }
+                assetRequest = words
+                showingAssets = true
+                return true
             }
             if command.enterInspection(job.id) { handsScreen = true }
         } else { command.clearContext(scope) }
@@ -214,6 +223,23 @@ struct Workspace: View {
     }
 
     var busy: Bool { requestingCamera || snap || spokenItem != nil || waitingForUnlock || !command.partial.isEmpty }
+
+    private func saveAssets(_ profile: AssetProfile, customer: String) throws {
+        var next = storedJob
+        guard !next.isApproved, !waitingForUnlock else { throw CocoaError(.fileWriteNoPermission) }
+        let before = next.profile?.files ?? []
+        next = next.approvalDraft(inspector: next.inspector)
+        if next.web == nil && next.findings.isEmpty {
+            next.customer = customer
+            if next.asset == profile.kind.capitalized + " inspection",
+               let identifier = [profile.identifier, "VIN", "Serial number", "Asset ID"].compactMap({ profile.fields[$0] }).first(where: { !$0.isEmpty }) {
+                next.asset = String((next.asset + " — " + identifier).prefix(170))
+            }
+        }
+        next.profile = profile
+        try commit(next)
+        for file in Set(before).subtracting(profile.files) { try? FileManager.default.removeItem(at: archive.photo(file)) }
+    }
 
     func commit(_ next: Inspection) throws {
         var copy = jobs
@@ -369,6 +395,24 @@ struct Workspace: View {
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                 if account != nil && !syncMessage.isEmpty { Text(syncMessage).font(.footnote).foregroundStyle(Color.credMuted) }
+                if !job.isApproved {
+                    Button { showingAssets = true } label: {
+                        HStack {
+                            if let id = job.profile?.cover, let image = photoPreview(archive, id, size: 240) {
+                                Image(uiImage: image).resizable().scaledToFill().frame(width: 76, height: 60).clipped().cornerRadius(8)
+                            }
+                            VStack(alignment: .leading) {
+                                Label("Asset details & photos", systemImage: "camera").bold()
+                                if let p = job.profile {
+                                    Text(p.populated.prefix(3).compactMap { p.fields[$0] }.joined(separator: " · "))
+                                        .font(.caption).lineLimit(2)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.reportCard()
+                    }.disabled(waitingForUnlock)
+                }
                 captureControls
                 if let checklist = job.checklist {
                     VStack(alignment: .leading, spacing: 10) {
@@ -419,6 +463,9 @@ struct Workspace: View {
                 if handsScreen, let item = spokenItem {
                     Button("Edit item") { open(.edit, item) }
                 }
+                if checked && screen == .capture && !job.isApproved && !waitingForUnlock {
+                    Button("Asset details & photos") { showingAssets = true }
+                }
                 Button("Inspection details") { details = true }
                 if !handsScreen && screen == .capture && job.isApproved {
                     Button("Open approved PDF") { openApprovedPDF() }
@@ -446,6 +493,11 @@ struct Workspace: View {
         .foregroundStyle(Color.credInk).tint(Color.credBlue)
         .buttonStyle(.plain)
         .toolbar(.hidden, for: .navigationBar)
+        .modifier(AssetPresentation(active: $showingAssets, request: $assetRequest, inspection: storedJob,
+            archive: archive, voice: command, guided: handsScreen, save: saveAssets, closed: {
+                bindVoice()
+                if handsScreen { command.askAsset("What do you see?") }
+            }))
         .settingsError($revisionError)
         .confirmationDialog("Edit this report?", isPresented: $confirmEdit, titleVisibility: .visible) {
             Button("Create editable revision", action: editApproved)
@@ -463,7 +515,16 @@ struct Workspace: View {
         .task(id: pendingSync) { await syncSavedEvidence() }
         .onAppear { visible = true; bindVoice() }
         .onDisappear { visible = false; command.clearContext(scope) }
-        .onChange(of: checked) { _, _ in bindVoice() }
+        .onChange(of: checked) { _, value in
+            bindVoice()
+            if value && !didOfferAssets && storedJob.profile?.pendingSetup == true && !job.isApproved && recovered == nil {
+                didOfferAssets = true
+                showingAssets = true
+            }
+        }
+        .onChange(of: showingAssets) { _, active in
+            if active { command.clearContext(scope) }
+        }
         .onChange(of: details) { _, _ in bindVoice() }
         .onChange(of: confirmEdit) { _, _ in bindVoice() }
         .onChange(of: discardSpoken) { _, _ in bindVoice() }
@@ -529,7 +590,7 @@ struct Workspace: View {
     // Upload saved evidence in the foreground. Pulling changed web rows is
     // deferred to the dashboard so a remote update never replaces an open editor.
     private var pendingSync: Inspection? {
-        guard account != nil, checked, phase == .active, editing == nil, recovered == nil,
+        guard !showingAssets, account != nil, checked, phase == .active, editing == nil, recovered == nil,
               spokenItem == nil, !waitingForUnlock, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
         return job
     }
@@ -850,12 +911,14 @@ struct Editor: View {
 }
 
 struct Camera: UIViewControllerRepresentable {
+    var crop = false
     var automatic = false
     let finish: (UIImage?) -> Void
     func makeCoordinator() -> Delegate { Delegate(finish) }
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
+        picker.allowsEditing = crop
         picker.delegate = context.coordinator
         if automatic {
             picker.showsCameraControls = false
@@ -890,7 +953,7 @@ struct Camera: UIViewControllerRepresentable {
         }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { complete(nil) }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            complete(info[.originalImage] as? UIImage)
+            complete((info[.editedImage] ?? info[.originalImage]) as? UIImage)
         }
     }
 }

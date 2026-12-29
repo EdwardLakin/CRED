@@ -210,6 +210,47 @@ enum Report {
                         draw(image, in: rect)
                     }
                 }
+                func assetImage(_ id: UUID, height h: CGFloat) {
+                    if y + h > 730 { begin() }
+                    if !measuring {
+                        autoreleasepool {
+                            guard let image = photoPreview(archive, id, size: 2000) else { missing = true; return }
+                            draw(image, in: CGRect(x: 36, y: y, width: 540, height: h))
+                        }
+                    }
+                    y += h + 14
+                }
+                if let asset = job.profile {
+                    let full = !asset.compact && (job.findings.count >= 4 || asset.labels.count >= 3 ||
+                        job.findings.reduce(0, { $0 + $1.photoIDs.count }) > 5)
+                    if let id = asset.cover { assetImage(id, height: full ? 310 : 164) }
+                    if full || !asset.populated.isEmpty || asset.cover != nil {
+                        paragraph("ASSET  /  " + asset.kind, bold: true)
+                        if !job.inspector.isEmpty { paragraph("Inspector   " + job.inspector) }
+                        for key in asset.populated { paragraph(key + "   ·   " + (asset.fields[key] ?? "")) }
+                    }
+                    let reviewed = !asset.summary.isEmpty && asset.summarySource == job.summaryEvidence
+                    if full || reviewed {
+                        if full || y > 625 { begin() }
+                        paragraph("Inspection summary", bold: true)
+                        let counts = Severity.allCases.compactMap { rating -> String? in
+                            let count = job.findings.filter { $0.severity == rating }.count
+                            return count == 0 ? nil : "\(rating.rawValue.capitalized)   \(count)"
+                        }
+                        paragraph(counts.joined(separator: "      •      "))
+                        let areas = Set(job.findings.flatMap { item in
+                            item.note.components(separatedBy: "\n").filter { $0.hasPrefix("Area: ") }.map { String($0.dropFirst(6)) }
+                        })
+                        if !areas.isEmpty { paragraph("Areas   " + areas.sorted().joined(separator: ", ")) }
+                        if reviewed { paragraph(asset.summary) }
+                        else if full {
+                            for item in job.findings {
+                                paragraph("•  " + item.displayTitle + "   /   " + (item.severity?.rawValue ?? "unrated"))
+                            }
+                        }
+                        if full { begin() }
+                    }
+                }
                 let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
                 for (index, item) in job.findings.enumerated() {
                     let reserve = job.signature != nil && index == job.findings.count - 1
@@ -278,6 +319,13 @@ enum Report {
                         paragraph(item.note, continued: ordinal + "   " + title + " (continued)")
                     }
                     if y < 738 { line(y) }
+                }
+                if let asset = job.profile, asset.appendix {
+                    for (index, id) in asset.labels.enumerated() {
+                        begin()
+                        paragraph("Identification  /  \(index + 1) of \(asset.labels.count)", bold: true)
+                        assetImage(id, height: 425)
+                    }
                 }
                 if let signature = job.signature {
                     guard let image = UIImage(data: signature.image) else { missing = true; return }
