@@ -1,0 +1,32 @@
+name: Verify CRED 18.1 internal testing
+on:
+  push:
+    branches: ['cred-verify-18-*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'EdwardLakin/CRED'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm internal group membership
+        env:
+          CRED_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID || secrets.ASC_KEY_ID || secrets.CRED_KEY_ID || secrets.API_KEY_ID }}
+          CRED_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID || secrets.ASC_ISSUER_ID || secrets.CRED_ISSUER_ID || secrets.API_ISSUER_ID }}
+          CRED_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY || secrets.APP_STORE_CONNECT_API_KEY_BASE64 || secrets.ASC_KEY_P8_BASE64 || secrets.ASC_KEY_BASE64 || secrets.CRED_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          if [[ "$CRED_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
+            printf '%s' "$CRED_KEY" > "$key"
+          else
+            printf '%s' "$CRED_KEY" | base64 --decode > "$key"
+          fi
+          unset CRED_KEY
+          node ios/Release/status.mjs "$key" com.profixiq.cred 18.1

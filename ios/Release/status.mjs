@@ -36,12 +36,19 @@ for(let attempt=0;attempt<24;attempt++){
     const membership=async()=> (await request('betaGroups/'+group.id+'/builds',{limit:200}))
       .some(b=>b.id===record.id)
     if(!await membership()) {
+      try {
       await request('betaGroups/'+group.id+'/relationships/builds',{},[{type:'builds',id:record.id}])
+      } catch(error) {
+        if(error.message!=='App Store Connect status 422') throw error
+        console.log('Checking for automatic assignment')
+      }
     }
-    console.log('CRED Internal Testing assigned:',await membership())
+    const assigned=await membership()
+    console.log('CRED Internal Testing assigned:',assigned)
     const updated=await request('builds/'+record.id+'/buildBetaDetail')
     console.log('Final internal testing:',updated.attributes.internalBuildState)
-    break
+    if(assigned && updated.attributes.internalBuildState==='IN_BETA_TESTING') break
+    if(attempt>=3) throw Error('Could not confirm internal testing')
   }
   if(state==='FAILED'||state==='INVALID') break
   await new Promise(resolve=>setTimeout(resolve,15000))
