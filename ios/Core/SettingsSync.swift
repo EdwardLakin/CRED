@@ -8,6 +8,7 @@ struct SharedSettings: Codable, Equatable {
     var wake: WakeWord
     var appearance: Appearance
     var templates: [Checklist]
+    var designs: [String: ReportDesign]?
 }
 
 struct SettingsSnapshot: Codable, Equatable {
@@ -29,7 +30,7 @@ enum SettingsIssue: LocalizedError {
 extension Preferences {
     var shared: SharedSettings {
         SharedSettings(business: business, inspector: inspector, voice: voice, wake: wake,
-                       appearance: appearance, templates: templates)
+                       appearance: appearance, templates: templates, designs: designs)
     }
 
     func applying(_ snapshot: SettingsSnapshot) throws -> Preferences {
@@ -40,6 +41,7 @@ extension Preferences {
         next.voice = value.voice
         next.wake = value.wake
         next.appearance = value.appearance
+        next.designs = value.designs
         next.templates = []
         for template in value.templates { try next.saveTemplate(template) }
         guard next.templates.count == value.templates.count else { throw SettingsError.duplicate }
@@ -75,6 +77,14 @@ extension Preferences {
             }
         }
         result.templates = validated.templates
+        let keys = Set((web.designs ?? [:]).keys).union((designs ?? [:]).keys).union((base.designs ?? [:]).keys)
+        if !keys.isEmpty {
+            var merged = [String: ReportDesign]()
+            for key in keys {
+                merged[key] = try merge(base.designs?[key], designs?[key], web.designs?[key], "report design")
+            }
+            result.designs = merged
+        }
         return result
     }
 }

@@ -16,8 +16,18 @@ const template = z.strictObject({
     unique(titles) && titles.length <= 500 && titles.every(t=>t.length<=250)
 })
 
+const design = z.strictObject({
+  theme:z.enum(['Classic','Modern','Minimal']), accent:z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  layout:z.enum(['Grid','Featured','Stacked']), columns:z.number().int().min(1).max(3),
+  fullWidth:z.boolean(), timestamps:z.boolean(), markup:z.boolean(),
+  header:z.string().max(60), footer:z.string().max(60), pageNumbers:z.boolean(),
+  signatureLeft:z.boolean()
+})
+export type ReportDesign = z.infer<typeof design>
 export const preferences = z.strictObject({
   business:z.strictObject({name:z.string().max(200),logo:z.base64().max(1600000).optional()}),
+  designs:z.record(z.union([z.enum(['default','general','forklift']),z.uuid()]),design)
+    .refine(d=>Object.keys(d).length<=103).optional(),
   inspector:z.string().max(200), voice:z.boolean(), wake:z.enum(['CRED','Inspector']),
   appearance:z.enum(['System','Light','Dark']),
   templates:z.array(template).max(100).refine(ts => unique(ts.map(t=>t.id)) &&

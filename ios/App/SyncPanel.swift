@@ -115,7 +115,7 @@ final class SyncProgress: ObservableObject {
                 guard remote.id == importing else { throw SyncFailure.conflict }
                 var seed = Inspection(id: remote.id, asset: remote.title, customer: remote.customer,
                     inspector: "", date: Date(timeIntervalSince1970: Double(remote.date)/1000))
-                seed.business = try archive.loadPreferences(defaultInspector: "").business
+                try archive.loadPreferences(defaultInspector: "").applyingDefaults(to: &seed)
                 let next = try await api.reconcile(seed, archive: archive, importing: remote)
                 try Task.checkCancellation()
                 guard canApply() else {

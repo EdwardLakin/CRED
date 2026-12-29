@@ -60,6 +60,14 @@ struct CredSettings: View {
                         VStack(spacing: 4) {
                             NavigationLink { BrandingForm(draft: $draft) } label: { row("Business branding", "building.2") }
                             Divider()
+                            NavigationLink {
+                                DesignScreen(draft: draft) { updated in
+                                    try persist(updated)
+                                    draft = updated
+                                    dismiss()
+                                }
+                            } label: { row("Report design", "paintpalette") }
+                            Divider()
                             NavigationLink { SignatureSetting(data: $draft.signature) } label: { row("Signature", "signature") }
                             Divider()
                             NavigationLink {
@@ -110,7 +118,7 @@ extension View {
     }
 }
 
-private struct BrandingForm: View {
+struct BrandingForm: View {
     @Binding var draft: Preferences
     @State private var photo: PhotosPickerItem?
     @State private var errorText = ""
