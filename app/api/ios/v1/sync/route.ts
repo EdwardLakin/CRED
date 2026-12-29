@@ -200,7 +200,7 @@ export async function POST(request: Request) {
       if (!entries.length) return conflict()
       const result = await signedAction(db,profile,sid,revision,b.op,b.approval,b.baseID)
       if (!result) return conflict()
-      return reply(result, 'error' in result ? 403 : 200)
+      return reply(result, 'error' in result ? ('code' in result && result.code === 'free_report_limit' ? 402 : 403) : 200)
     }
     if (b.op === 'open' || b.op === 'read') {
       const last = await latest(org,sid)

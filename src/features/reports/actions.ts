@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 
 import { requireActiveBillingAccess } from '@/features/billing'
+import { getReportLimitMessage } from '@/features/billing/individual-entitlement'
 import { requireSessionWorkspace } from '@/features/sessions/data'
 import {
   invalidateReportApproval,
@@ -720,7 +721,7 @@ export async function markReportReviewed(sessionId: string, formData: FormData) 
     .eq('organization_id', profile.organization_id)
 
   if (error) {
-    redirect(getSessionStepRedirectPath(session.id, 'approve', { error: error.message }))
+    redirect(getSessionStepRedirectPath(session.id, 'approve', { error: getReportLimitMessage(error) }))
   }
 
   await appendDiagnosticReportApprovedAuditEvent(session.id)
@@ -1744,7 +1745,7 @@ export async function approveAiReportDraft(draftId: string) {
     .eq('organization_id', profile.organization_id)
 
   if (approveError) {
-    redirect(getReportRedirectPath(session.id, { error: approveError.message }))
+    redirect(getReportRedirectPath(session.id, { error: getReportLimitMessage(approveError) }))
   }
 
   const { error: sessionUpdateError } = await supabase
@@ -1758,7 +1759,7 @@ export async function approveAiReportDraft(draftId: string) {
     .eq('organization_id', profile.organization_id)
 
   if (sessionUpdateError) {
-    redirect(getReportRedirectPath(session.id, { error: sessionUpdateError.message }))
+    redirect(getReportRedirectPath(session.id, { error: getReportLimitMessage(sessionUpdateError) }))
   }
 
   const { error: supersedeError } = await supabase

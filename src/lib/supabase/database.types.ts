@@ -25,6 +25,18 @@ export type SignedReportRow = {
 export interface Database {
   public: {
     Tables: {
+      individual_report_accounts: {
+        Row: { owner_user_id: string; organization_id: string | null; pro_access_until: string | null; created_at: string }
+        Insert: { owner_user_id: string; organization_id?: string | null; pro_access_until?: string | null; created_at?: string }
+        Update: { organization_id?: string | null; pro_access_until?: string | null }
+        Relationships: []
+      }
+      individual_report_completions: {
+        Row: { owner_user_id: string; report_id: string; kind: 'free' | 'pro' | 'grandfathered'; source: 'web_session' | 'web_draft' | 'ios_receipt' | 'migration'; completed_at: string }
+        Insert: { owner_user_id: string; report_id: string; kind: 'free' | 'pro' | 'grandfathered'; source: 'web_session' | 'web_draft' | 'ios_receipt' | 'migration'; completed_at?: string }
+        Update: never
+        Relationships: []
+      }
       inspection_preferences: {
         Row: { organization_id: string; profile_id: string; revision: string; value: Json }
         Insert: { organization_id: string; profile_id: string; revision: string; value: Json }

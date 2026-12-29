@@ -27,6 +27,7 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@eslint/eslintrc": "latest",
     "@playwright/test": "^1.51.1",
     "@types/node": "latest",
