@@ -111,7 +111,7 @@ export default async function HomePage() {
   return (
     <main className="landing-shell">
       <header className="landing-nav">
-        <Link href="/" className="brand-mark" aria-label="CRED home"><span className="brand-icon">C</span><span><strong>CRED</strong><small>by ProFixIQ</small></span></Link>
+        <Link href="/" className="brand-mark" aria-label="CRED home"><span className="cred-logo" /></Link>
         <nav className="landing-nav-links" aria-label="Primary navigation">
           <a href="#workflow">Workflow</a>
           <a href="#tiers">Plans</a>

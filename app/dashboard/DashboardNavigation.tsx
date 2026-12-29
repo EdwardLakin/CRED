@@ -39,6 +39,7 @@ export function DashboardNavigation({ destinations }: { destinations: DashboardN
 
   return (
     <nav className="dashboard-navigation" aria-label="Dashboard navigation">
+      <span className="cred-logo" role="img" aria-label="CRED" />
       <div className="dashboard-nav-group" aria-label="Capture navigation">
         {[...technicianItems, ...studioItems].map((item) => (
           <NavigationLink key={item.href} item={item} />

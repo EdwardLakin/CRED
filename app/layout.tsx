@@ -8,6 +8,7 @@ import { OfflineProvider } from '@/features/offline/OfflineProvider'
 import { createClient } from '@/lib/supabase/server'
 
 import './globals.css'
+import './cred-brand.css'
 
 export const metadata: Metadata = {
   title: 'CRED by ProFixIQ',

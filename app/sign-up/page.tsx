@@ -18,6 +18,7 @@ export default async function SignUpPage({ searchParams }: SignUpPageProps) {
     <main className="centered-page">
       <Card>
         <div className="auth-card-header">
+          <span className="cred-logo" role="img" aria-label="CRED" />
           <ThemeToggle />
         </div>
         <div className="stack">
