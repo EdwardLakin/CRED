@@ -31,6 +31,8 @@ function fixture() {
         match(scope){for(const [k,v] of Object.entries(scope)) this.eq(k,v);return this},
         is(k){rows=rows.filter(r=>r[k]==null);return this},
         order(k){rows.sort((a,b)=>a[k]-b[k]);return this},
+        or(){rows=rows.filter(r=>r.status==='finalized'||r.review_status==='ready_for_delivery');return this},
+        range(a,b){return {data:rows.slice(a,b+1)}},
         limit(n){rows=rows.slice(0,n);return {data:rows,maybeSingle:()=>({data:rows.at(-1)??null})}},
         update(change){patch=change;return this},
         maybeSingle(){if(patch && rows[0]) Object.assign(rows[0],patch);return {data:rows[0]??null}},
@@ -144,6 +146,23 @@ test('grouped native attachments require correct bytes and retain one note in or
   assert.equal(f.usage.at(-1).quantity,15)
   assert.equal((await f.call('put',{value,files})).status,409)
   assert.equal(f.tables.capture_items.length,3)
+  const [legacy,marked,excluded]=f.tables.capture_items
+  f.tables.documentation_sessions[0].status='finalized'
+  legacy.type='photo'
+  legacy.file_size_bytes=null
+  legacy.mime_type=null
+  legacy.content_hash_sha256=null
+  excluded.include_in_report=false
+  marked.thumbnail_path=marked.storage_path.replace(/ios-[^/]+$/, 'markup-'+marked.id+'-overlay.jpg')
+  const rendered=Buffer.from([255,216,42,1,255,217])
+  f.objects.set(marked.thumbnail_path,rendered)
+  assert.deepEqual((await f.call('revision')).items[0].photos,[legacy.id,marked.id])
+  assert.equal((await f.call('download',{photo:legacy.id})).size,5)
+  const ticket=await f.call('download',{photo:marked.id})
+  assert.equal(ticket.url,marked.thumbnail_path)
+  assert.equal(ticket.size,rendered.length)
+  assert.equal(ticket.digest,createHash('sha256').update(rendered).digest('hex'))
+  assert.equal((await f.call('download',{photo:excluded.id})).status,409)
 })
 
 test('signed report verifies both uploads, is retry-safe and goes stale on edit',async()=>{
@@ -211,4 +230,14 @@ test('deletion is scoped, version checked, soft and retryable', async()=>{
   assert.ok(row.deleted_at)
   assert.equal((await f.call('delete')).deleted,true)
   assert.equal((await f.call('read')).status,409)
+})
+
+test('approved index includes older offline reports beyond the first page',async()=>{
+  const f=fixture()
+  await f.open()
+  const row=f.tables.documentation_sessions[0]
+  row.status='finalized'
+  for(let i=0;i<106;i++) f.tables.documentation_sessions.push({...row,id:randomUUID()})
+  const list=await f.call('finals')
+  assert.equal(new Set(list.sessions.map(s=>s.id)).size,107)
 })

@@ -61,17 +61,19 @@ export async function POST(request: Request) {
       return createHash('sha256').update(JSON.stringify([row.updated_at,row.status,row.review_status,
         stamps(row.documentation_items),stamps(row.capture_items)])).digest('hex')
     }
-    if (b.op === 'finals') {
-      const {data,error} = await index().or('review_status.eq.ready_for_delivery,status.eq.finalized')
-        .order('created_at',{ascending:false}).limit(100)
-      if (error) return unavailable()
-      return reply({sessions:data.map(s=>({id:s.id,title:s.title,version:version(s)}))})
-    }
-    if (b.op === 'list') {
-      const { data, error } = await index().eq('status','capturing').eq('review_status','draft')
-        .is('workflow_template_id', null).order('created_at',{ ascending:false }).limit(100)
-      if (error) return unavailable()
-      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title, version:version(s) })) })
+    if (b.op === 'finals' || b.op === 'list') {
+      // A partial index must never be treated as proof an offline PDF was deleted.
+      const sessions = []
+      for (let offset = 0; ; offset += 100) {
+        const query = b.op === 'finals'
+          ? index().or('review_status.eq.ready_for_delivery,status.eq.finalized')
+          : index().eq('status','capturing').eq('review_status','draft').is('workflow_template_id',null)
+        const {data,error} = await query.order('created_at',{ascending:false}).order('id').range(offset,offset+99)
+        if (error) return unavailable()
+        sessions.push(...data.map(s=>({id:s.id,title:s.title,version:version(s)})))
+        if (data.length < 100) break
+      }
+      return reply({sessions})
     }
     const sid = b.session
     if (!sid) return fail('Missing session.',400)
@@ -130,12 +132,33 @@ export async function POST(request: Request) {
       return reply({ url:signed.data.signedUrl })
     }
     const rows = () => db.from('capture_items')
-      .select('id,documentation_item_id,attachment_order,technician_note,severity,note_source,storage_path,mime_type,file_size_bytes,captured_at,updated_at,report_order,include_in_report,type,content_hash_sha256,evidence_review_status')
+      .select('id,documentation_item_id,attachment_order,technician_note,severity,note_source,storage_path,thumbnail_path,mime_type,file_size_bytes,captured_at,updated_at,report_order,include_in_report,type,content_hash_sha256,evidence_review_status')
       .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null)
     if (b.op === 'download' && b.photo) {
       const { data: photo } = await rows().eq('id',b.photo).maybeSingle()
       if (!photo?.storage_path?.startsWith(prefix) || !photo.include_in_report ||
-          photo.evidence_review_status === 'excluded' || !photo.mime_type?.startsWith('image/')) return conflict()
+          photo.evidence_review_status === 'excluded') return conflict()
+      if (copying) {
+        const group = await db.from('documentation_items').select('id,review_status,include_in_report')
+          .eq('organization_id',org).eq('documentation_session_id',sid).eq('id',photo.documentation_item_id)
+          .is('deleted_at',null).maybeSingle()
+        if (group.error || !group.data?.include_in_report || group.data.review_status === 'excluded') return conflict()
+        // Copy the visible image into the new revision. The signed source keeps its untouched original.
+        const key = photo.thumbnail_path?.startsWith(prefix+'markup-'+photo.id+'-') ? photo.thumbnail_path : photo.storage_path
+        const info = await bucket.info(key)
+        if (info.error || !info.data?.contentType?.startsWith('image/') || !info.data.size ||
+            info.data.size > 50*1024*1024) return conflict()
+        const signed = await bucket.createSignedUrl(key,120)
+        if (signed.error) return unavailable()
+        let digest = photo.content_hash_sha256
+        if (key !== photo.storage_path || !digest) {
+          const file = await bucket.download(key)
+          if (file.error || !file.data || file.data.size !== info.data.size) return unavailable()
+          digest = createHash('sha256').update(Buffer.from(await file.data.arrayBuffer())).digest('hex')
+        }
+        return reply({url:signed.data.signedUrl,size:info.data.size,digest})
+      }
+      if (!photo.mime_type?.startsWith('image/')) return conflict()
       const signed = await bucket.createSignedUrl(photo.storage_path,120)
       if (signed.error) return unavailable()
       return reply({url:signed.data.signedUrl,size:photo.file_size_bytes,digest:photo.content_hash_sha256})
@@ -145,11 +168,18 @@ export async function POST(request: Request) {
       .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null).order('item_order').limit(501)
     const captures = await rows().order('attachment_order').limit(501)
     if (groups.error || captures.error) return unavailable()
-    if (groups.data.length > 500 || captures.data.length > 500 ||
+    if (groups.data.length > 500 || captures.data.length > 500) return conflict()
+    if (copying) {
+      const hidden = new Set(groups.data.filter(g=>!g.include_in_report || g.review_status==='excluded').map(g=>g.id))
+      groups.data = groups.data.filter(g=>!hidden.has(g.id))
+      captures.data = captures.data.filter(c=>c.include_in_report && c.evidence_review_status !== 'excluded' &&
+        !hidden.has(c.documentation_item_id))
+    }
+    if (
         groups.data.some(g => !g.include_in_report || g.review_status === 'excluded') ||
         captures.data.some(c => !c.include_in_report || c.evidence_review_status === 'excluded' ||
           !groups.data.some(g => g.id === c.documentation_item_id) ||
-          (c.storage_path ? !c.mime_type?.startsWith('image/') : c.type !== 'text_note'))) {
+          (c.storage_path ? !(c.mime_type?.startsWith('image/') || (copying && !c.mime_type && c.type === 'photo')) : c.type !== 'text_note'))) {
       return fail('This session includes excluded or unsupported evidence. Continue on the web.')
     }
     const entries = groups.data.flatMap(g => {
@@ -161,7 +191,7 @@ export async function POST(request: Request) {
         photos:attachments.filter(c => c.storage_path).map(c => c.id), version:first.updated_at }]
     })
     if (b.op === 'revision') {
-      if (entries.length !== groups.data.length || !entries.length) return conflict()
+      if (!entries.length) return conflict()
       return reply({id:sid,title:session.title,customer:session.customer_name || '',
         date:Date.parse(session.created_at || '') || 0,items:entries})
     }
