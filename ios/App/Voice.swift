@@ -145,7 +145,7 @@ final class Voice: ObservableObject {
                 try buildEngine()
                 observeAudio()
                 monitor()
-                if let reply, handsFree { speak(reply) }
+                if let reply, handsFree { speak(reply, expectsAnswer: reply.hasSuffix("?")) }
                 else { beginRecognition(prompt: false) }
             } catch { stop("Could not start the microphone. Tap Resume or type your note.") }
         }
@@ -290,10 +290,10 @@ final class Voice: ObservableObject {
         if intent == .stop { stop("Voice paused"); return }
         let reply = handler?(intent) ?? (scope == nil ? "Open an inspection to capture items." : nil)
         guard handsFree else { return }
-        if let reply { speak(reply) }
+        if let reply { speak(reply, expectsAnswer: intent == .wake || reply.hasSuffix("?")) }
         else { beginRecognition(prompt: false) }
     }
-    private func speak(_ reply: String) {
+    private func speak(_ reply: String, expectsAnswer: Bool) {
         endRecognition()
         commandActive = true
         status = reply
@@ -315,14 +315,14 @@ final class Voice: ObservableObject {
                 player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                     Task { @MainActor in
                         guard let self, self.cycle == current else { return }
-                        self.beginRecognition(prompt: true)
+                        self.beginRecognition(prompt: expectsAnswer)
                     }
                 }
                 player.play()
             } catch {
                 guard let self, self.cycle == current, !Task.isCancelled else { return }
                 // Do not silently switch to the old robotic voice.
-                self.beginRecognition(prompt: true)
+                self.beginRecognition(prompt: expectsAnswer)
                 self.status = "Voice A unavailable. " + reply
             }
         }
