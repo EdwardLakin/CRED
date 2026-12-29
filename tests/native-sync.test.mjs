@@ -21,7 +21,12 @@ function fixture() {
       const table = tables[name]
       let rows = [...table], patch
       return {
-        select(){return this},
+        select(columns){
+          if(columns?.includes('documentation_items!')) rows=rows.map(row=>({...row,
+            documentation_items:tables.documentation_items.filter(i=>i.documentation_session_id===row.id),
+            capture_items:tables.capture_items.filter(i=>i.documentation_session_id===row.id)}))
+          return this
+        },
         eq(k,v){rows=rows.filter(r=>r[k]===v);return this},
         match(scope){for(const [k,v] of Object.entries(scope)) this.eq(k,v);return this},
         is(k){rows=rows.filter(r=>r[k]==null);return this},
@@ -169,4 +174,41 @@ test('signed report verifies both uploads, is retry-safe and goes stale on edit'
   assert.equal((await f.call('read')).approval,null)
   assert.equal((await f.call('retrieve',{approval})).status,409)
   assert.equal((await f.call('approve',{approval})).status,409)
+})
+
+test('approved evidence is readable for revision but the original stays locked', async()=>{
+  const f=fixture(), value=finding()
+  await f.open()
+  await f.call('put',{value})
+  assert.equal((await f.call('revision')).status,409)
+  f.tables.documentation_sessions[0].status='finalized'
+  assert.equal((await f.call('revision')).items[0].note,value.note)
+  assert.equal((await f.call('put',{value})).status,409)
+  assert.equal((await f.call('download')).status,409)
+  assert.equal((await f.call('revision',{userID:randomUUID()})).status,403)
+})
+
+test('deletion is scoped, version checked, soft and retryable', async()=>{
+  const f=fixture()
+  await f.open()
+  const row=f.tables.documentation_sessions[0]
+  assert.equal((await f.call('delete',{organizationID:randomUUID()})).status,403)
+  assert.equal((await f.call('delete',{version:'old'})).status,409)
+  row.created_by=randomUUID()
+  await f.call('delete')
+  assert.ok(!row.deleted_at)
+  row.created_by=owner
+  row.status='capturing'
+  const before=(await f.call('list')).sessions[0].version
+  await f.call('put',{value:finding()})
+  assert.equal((await f.call('delete',{version:before})).status,409)
+  const after=(await f.call('list')).sessions[0].version
+  f.tables.capture_items[0].updated_at='v2'
+  assert.equal((await f.call('delete',{version:after})).status,409)
+  assert.equal((await f.call('delete')).status,409)
+  const version=(await f.call('list')).sessions[0].version
+  assert.equal((await f.call('delete',{version})).deleted,true)
+  assert.ok(row.deleted_at)
+  assert.equal((await f.call('delete')).deleted,true)
+  assert.equal((await f.call('read')).status,409)
 })

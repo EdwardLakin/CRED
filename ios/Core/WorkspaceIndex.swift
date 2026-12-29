@@ -3,6 +3,7 @@ import Foundation
 struct SessionChoice: Codable, Identifiable {
     let id: UUID
     let title: String
+    var version: String?
 }
 
 extension InspectionFilter {

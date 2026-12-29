@@ -44,7 +44,16 @@ extension View {
     }
 }
 
+private struct ReportAction {
+    let row: SessionChoice
+    let device: Bool
+    let edit: Bool
+    let workspace: Bool
+}
+
 struct Dashboard: View {
+    @State private var pendingAction: ReportAction?
+    @State private var working = false
     let account: LinkedWorkspace?
     let connect: (LinkedWorkspace?) throws -> Void
     @StateObject private var sync = SyncProgress()
@@ -72,6 +81,10 @@ struct Dashboard: View {
         do {
             preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
             jobs = try archive.load()
+            if account != nil && !sync.loadedIndex {
+                sync.reports = archive.savedReports()
+                sync.cached = Set(sync.reports.map(\.id))
+            }
             if account != nil {
                 do {
                     localPreferences = try deviceArchive.loadPreferences(defaultInspector: defaultInspector)
@@ -133,7 +146,27 @@ struct Dashboard: View {
                     ActionFace(label: "New inspection", icon: "plus")
                 }.bottomBar().disabled(!ready).opacity(ready ? 1 : 0.45)
             }.homeStyle()
-                .disabled(opening != nil)
+                .disabled(opening != nil || working)
+                .overlay {
+                    if working { ProgressView("Updating inspection…").padding().background(.regularMaterial) }
+                }
+                .confirmationDialog(pendingAction?.row.title ?? "Inspection",
+                    isPresented: Binding(get: { pendingAction != nil }, set: { if !$0 { pendingAction = nil } }),
+                    titleVisibility: .visible, presenting: pendingAction) { action in
+                    if action.edit {
+                        Button("Create editable revision") { perform(action) }
+                    } else {
+                        Button(action.workspace ? "Delete from workspace and iPhone" : "Delete from this iPhone",
+                               role: .destructive) { perform(action) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { action in
+                    if action.edit {
+                        Text("The signed original stays unchanged. Edit items and photos in Capture, then review and approve again.")
+                    } else {
+                        Text(action.workspace ? "This removes the inspection from the workspace and this iPhone. Unsynced changes will be lost." : "This permanently deletes the inspection and its photos from this iPhone.")
+                    }
+                }
                 .overlay {
                     if let opening {
                         VStack(spacing: 12) {
@@ -174,7 +207,7 @@ struct Dashboard: View {
                     if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                     var delay = 15
                     while !Task.isCancelled {
-                        if sync.running {
+                        if sync.running || working || opening != nil || pendingAction != nil {
                             try? await Task.sleep(for: .seconds(1))
                             continue
                         }
@@ -228,7 +261,13 @@ struct Dashboard: View {
     }
 
     private func openWeb(_ row: SessionChoice, approved: Bool) {
-        guard let account, opening == nil, !sync.running else { return }
+        guard let account, opening == nil else { return }
+        if approved, sync.cached.contains(row.id), let pdf = PDFDocument(url: archive.cachedPDF(row.id)), pdf.pageCount > 0 {
+            preview = pdf
+            sync.refreshReport(row.id, account: account, archive: archive)
+            return
+        }
+        guard !sync.running else { return }
         if !approved && jobs.contains(where: { $0.id == row.id }) {
             path.append(.workspace(row.id))
             return
@@ -244,7 +283,7 @@ struct Dashboard: View {
             if approved {
                 do {
                     let pdf = try await WorkspaceAPI(account).webReport(row.id)
-                    if !Task.isCancelled { preview = pdf }
+                    if !Task.isCancelled { sync.cached.insert(row.id); preview = pdf }
                 } catch {
                     if !Task.isCancelled { openError = error.localizedDescription }
                 }
@@ -269,12 +308,84 @@ struct Dashboard: View {
                     .font(.title2).foregroundStyle(Color.credBlue).frame(width: 44, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.headline)
-                    Text(approved ? "Approved · View PDF online" : "Draft · Download and open")
+                    Text(approved ? (sync.cached.contains(row.id) ? "Approved · Available offline" : "Approved · View PDF online") : "Draft · Download and open")
                         .font(.subheadline).foregroundStyle(Color.credMuted)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(Color.credMuted)
             }.reportCard().contentShape(Rectangle())
+        }
+    }
+
+    private func perform(_ action: ReportAction) {
+        guard !working, !sync.running, path.isEmpty else {
+            openError = "Sync is running. Try again when it finishes."
+            return
+        }
+        working = true
+        Task { @MainActor in
+            defer { working = false }
+            let row = action.row
+            let store = action.device ? deviceArchive : archive
+            do {
+                if action.edit {
+                    let draft: Inspection
+                    if let original = (action.device ? localJobs : jobs).first(where: { $0.id == row.id && $0.isApproved }) {
+                        draft = try store.revision(of: original)
+                    } else if let account, !action.device {
+                        draft = try await WorkspaceAPI(account).revision(row.id, archive: archive, preferences: preferences)
+                    } else { throw SyncFailure.missing }
+                    if action.device { try store.insert(draft, into: &localJobs) }
+                    else { try store.insert(draft, into: &jobs) }
+                    filter = .all
+                    query = ""
+                    path = [action.device ? .device(draft.id) : .workspace(draft.id)]
+                } else {
+                    if action.workspace {
+                        guard let account else { throw SyncFailure.access }
+                        try await WorkspaceAPI(account).deleteReport(row)
+                    }
+                    if action.device { try store.deleteInspection(row.id, from: &localJobs) }
+                    else {
+                        try store.deleteInspection(row.id, from: &jobs)
+                        sync.forget(row.id, archive: archive)
+                        sync.problems[row.id] = nil
+                        sync.choices.removeAll { $0.id == row.id }
+                        sync.reports.removeAll { $0.id == row.id }
+                    }
+                }
+            } catch {
+                openError = action.edit ? error.localizedDescription : "Could not finish deleting. Sync and try again. " + error.localizedDescription
+            }
+        }
+    }
+
+    private func actions(_ row: SessionChoice, approved: Bool, device: Bool = false, localOnly: Bool = false) -> some View {
+        let workspace = account != nil && !device && !localOnly
+        return Menu {
+            if approved {
+                Button("Edit report", systemImage: "pencil") {
+                    pendingAction = ReportAction(row: row, device: device, edit: true, workspace: workspace)
+                }
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                pendingAction = ReportAction(row: row, device: device, edit: false, workspace: workspace)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Color.credBlue)
+                .frame(width: 44, height: 44)
+        }.accessibilityLabel("Options for " + row.title).disabled(sync.running)
+    }
+
+    private func savedCard(_ job: Inspection, device: Bool = false) -> some View {
+        let row = device ? nil : (sync.reports + sync.choices).first { $0.id == job.id }
+        let state = device || account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil)
+        return HStack(spacing: 2) {
+            Button { path.append(device ? .device(job.id) : .workspace(job.id)) } label: {
+                InspectionCard(job: job, state: state).environment(\.inspectionArchive, device ? deviceArchive : archive)
+            }
+            actions(row ?? SessionChoice(id: job.id, title: job.asset), approved: job.isApproved, device: device,
+                    localOnly: job.editingRevision)
         }
     }
 
@@ -298,25 +409,19 @@ struct Dashboard: View {
                     Button("Clear filters") { query = ""; filter = .all }.foregroundStyle(Color.credBlue)
                 }
             }
-            ForEach(matches) { job in
-                Button { path.append(.workspace(job.id)) } label: {
-                    InspectionCard(job: job, state: account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil))
+            ForEach(matches) { job in savedCard(job) }
+            ForEach(remote) { row in
+                let approved = sync.reports.contains { $0.id == row.id }
+                HStack(spacing: 2) {
+                    webCard(row, approved: approved).disabled(sync.running && !(approved && sync.cached.contains(row.id)))
+                    actions(row, approved: approved)
                 }
             }
-            VStack(spacing: 9) {
-                ForEach(remote) { row in
-                    webCard(row, approved: sync.reports.contains { $0.id == row.id })
-                }
-            }.disabled(sync.running)
             if !localError.isEmpty { Text(localError).foregroundStyle(.red) }
             if !local.isEmpty {
                 Text("On this iPhone").font(.title2.bold()).padding(.top, 10).accessibilityAddTraits(.isHeader)
                 Text("Saved only on this device.").font(.footnote).foregroundStyle(Color.credMuted)
-                ForEach(local) { job in
-                    Button { path.append(.device(job.id)) } label: {
-                        InspectionCard(job: job, state: nil).environment(\.inspectionArchive, deviceArchive)
-                    }
-                }
+                ForEach(local) { job in savedCard(job, device: true) }
             }
         }
     }

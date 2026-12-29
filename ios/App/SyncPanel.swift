@@ -68,6 +68,35 @@ final class SyncProgress: ObservableObject {
     }
 
     @Published var trigger = 0
+    @Published var cached = Set<UUID>()
+    private var refreshTasks: [UUID: Task<Void, Never>] = [:]
+
+    func refreshReport(_ id: UUID, account: LinkedWorkspace, archive: Archive) {
+        guard refreshTasks[id] == nil else { return }
+        refreshTasks[id] = Task { @MainActor in
+            defer { if !Task.isCancelled { refreshTasks[id] = nil } }
+            do {
+                _ = try await WorkspaceAPI(account).webReport(id)
+                cached.insert(id)
+            } catch SyncFailure.access {
+                if !Task.isCancelled { forget(id, archive: archive) }
+            } catch { /* Keep the last verified copy during a connection failure. */ }
+        }
+    }
+
+    func forget(_ id: UUID, archive: Archive) {
+        refreshTasks.removeValue(forKey: id)?.cancel()
+        cached.remove(id)
+        archive.evict(id)
+    }
+
+    func clearReports(_ archive: Archive) {
+        for task in refreshTasks.values { task.cancel() }
+        refreshTasks.removeAll()
+        cached = []
+        try? FileManager.default.removeItem(at: archive.reportDirectory)
+    }
+
     @Published var reports: [SessionChoice] = []
     @Published var loadedIndex = false
     @Published var choices: [SessionChoice] = []
@@ -132,9 +161,18 @@ final class SyncProgress: ObservableObject {
             try Task.checkCancellation()
             choices = drafts
             reports = approved
+            for saved in archive.savedReports() {
+                if let current = approved.first(where: { $0.id == saved.id }) {
+                    if current.version != saved.version || current.title != saved.title {
+                        refreshReport(saved.id, account: account, archive: archive)
+                    }
+                } else {
+                    forget(saved.id, archive: archive)
+                }
+            }
             loadedIndex = true
             let queue = jobs.wrappedValue.sorted { $0.needsSync && !$1.needsSync }
-            for job in queue {
+            for job in queue where !job.editingRevision {
                 try Task.checkCancellation()
                 guard canApply() else { return false }
                 guard problems[job.id] == nil else { continue }
@@ -202,6 +240,7 @@ final class SyncProgress: ObservableObject {
                 message = error.localizedDescription
                 if (error as? SyncFailure) == .access {
                     choices = []
+                    clearReports(archive)
                     reports = []
                     loadedIndex = false
                 }
@@ -275,7 +314,7 @@ struct SyncPanel: View {
                             Section(job.asset) { Text(error) }
                         }
                     }
-                    Section("Approved web reports · Online") {
+                    Section("Approved web reports") {
                         Button(finals == nil ? "Show reports" : "Refresh reports") {
                             pending = true
                             Task {
@@ -285,12 +324,20 @@ struct SyncPanel: View {
                             }
                         }
                         if finals?.isEmpty == true { Text("No approved web reports.") }
-                        ForEach(finals ?? []) { choice in
+                        ForEach(finals ?? sync.reports) { choice in
                             Button {
                                 pending = true
                                 Task {
                                     defer { pending = false }
-                                    do { preview = try await WorkspaceAPI(account).webReport(choice.id) }
+                                    do {
+                                        if let pdf = PDFDocument(url: archive.cachedPDF(choice.id)), pdf.pageCount > 0 {
+                                            preview = pdf
+                                            sync.refreshReport(choice.id, account: account, archive: archive)
+                                        } else {
+                                            preview = try await WorkspaceAPI(account).webReport(choice.id)
+                                            sync.cached.insert(choice.id)
+                                        }
+                                    }
                                     catch { errorText = error.localizedDescription }
                                 }
                             } label: { Label(choice.title, systemImage: "doc.richtext") }
@@ -313,6 +360,7 @@ struct SyncPanel: View {
                             Task {
                                 let store = WKWebsiteDataStore.default()
                                 await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+                                sync.clearReports(archive)
                                 try? connect(nil)
                                 pending = false
                             }

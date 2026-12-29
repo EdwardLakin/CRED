@@ -44,6 +44,7 @@ struct ExportScreen: View {
     let job: Inspection
     let file: URL
     let syncMessage: String
+    let edit: () -> Void
     @State private var document: PDFDocument?
     @State private var thumbnail: UIImage?
     @State private var preview: PDFDocument?
@@ -57,6 +58,9 @@ struct ExportScreen: View {
                     SaveStateLabel(state: SaveState(job: job, connected: true, problem: !syncMessage.isEmpty))
                         .font(.footnote)
                     if !syncMessage.isEmpty { Text(syncMessage).font(.footnote).foregroundStyle(Color.credMuted) }
+                }
+                Button(action: edit) {
+                    Label("Edit report", systemImage: "pencil").font(.headline).foregroundStyle(Color.credBlue)
                 }
                 if let thumbnail {
                     if let document {

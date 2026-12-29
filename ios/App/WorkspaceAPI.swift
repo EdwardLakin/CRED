@@ -85,10 +85,40 @@ final class WorkspaceAPI {
 
     func webReport(_ id: UUID) async throws -> PDFDocument {
         guard let account, try await identity().scope == account.scope,
-              try await list(approved: true).contains(where: { $0.id == id }) else { throw SyncFailure.access }
+              let row = try await list(approved: true).first(where: { $0.id == id }) else { throw SyncFailure.access }
         let data = try await authenticated("api/dashboard/sessions/\(id.uuidString.lowercased())/report-pdf")
-        guard let pdf = PDFDocument(data: data) else { throw SyncFailure.missing }
+        guard let pdf = PDFDocument(data: data), pdf.pageCount > 0 else { throw SyncFailure.missing }
+        try Task.checkCancellation()
+        try account.scope.archive(under: deviceArchive.directory).cache(data, for: row)
         return pdf
+    }
+
+    func deleteReport(_ row: SessionChoice) async throws {
+        let ack: [String:Bool] = try await call(SyncRequest(op: "delete", session: row.id, version: row.version))
+        guard ack["deleted"] == true else { throw SyncFailure.conflict }
+    }
+
+    func revision(_ id: UUID, archive: Archive, preferences: Preferences) async throws -> Inspection {
+        guard let account, archive.directory == account.scope.archive(under: deviceArchive.directory).directory
+        else { throw SyncFailure.access }
+        let source: WebSnapshot = try await call(SyncRequest(op: "revision", session: id))
+        guard source.id == id, !source.items.isEmpty else { throw SyncFailure.conflict }
+        var job = Inspection(id: id, asset: source.title, customer: source.customer, inspector: preferences.inspector)
+        job.findings = source.items.map { $0.finding(previous: nil) }
+        preferences.applyingDefaults(to: &job)
+        let staging = Archive(directory: archive.directory.appendingPathComponent(UUID().uuidString))
+        try FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: staging.directory) }
+        for photo in Set(source.items.flatMap(\.photos)) {
+            try Task.checkCancellation()
+            try await download(photo, job: id, archive: staging)
+        }
+        try Task.checkCancellation()
+        return try archive.revision(of: job, source: staging) { data in
+            if data.starts(with: [0xff,0xd8]) { return data }
+            guard let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.95) else { throw SyncFailure.missing }
+            return jpeg
+        }
     }
 
     private func authenticated(_ path: String, body: Data? = nil, timeout: TimeInterval = 60) async throws -> Data {
