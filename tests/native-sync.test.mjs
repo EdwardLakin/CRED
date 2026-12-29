@@ -170,3 +170,31 @@ test('signed report verifies both uploads, is retry-safe and goes stale on edit'
   assert.equal((await f.call('retrieve',{approval})).status,409)
   assert.equal((await f.call('approve',{approval})).status,409)
 })
+
+test('approved evidence is readable for revision but the original stays locked', async()=>{
+  const f=fixture(), value=finding()
+  await f.open()
+  await f.call('put',{value})
+  assert.equal((await f.call('revision')).status,409)
+  f.tables.documentation_sessions[0].status='finalized'
+  assert.equal((await f.call('revision')).items[0].note,value.note)
+  assert.equal((await f.call('put',{value})).status,409)
+  assert.equal((await f.call('download')).status,409)
+  assert.equal((await f.call('revision',{userID:randomUUID()})).status,403)
+})
+
+test('deletion is scoped, version checked, soft and retryable', async()=>{
+  const f=fixture()
+  await f.open()
+  const row=f.tables.documentation_sessions[0]
+  assert.equal((await f.call('delete',{organizationID:randomUUID()})).status,403)
+  assert.equal((await f.call('delete',{version:'old'})).status,409)
+  row.created_by=randomUUID()
+  await f.call('delete')
+  assert.ok(!row.deleted_at)
+  row.created_by=owner
+  assert.equal((await f.call('delete',{version:row.updated_at})).deleted,true)
+  assert.ok(row.deleted_at)
+  assert.equal((await f.call('delete')).deleted,true)
+  assert.equal((await f.call('read')).status,409)
+})

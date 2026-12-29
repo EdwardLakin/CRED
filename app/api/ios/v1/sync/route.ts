@@ -6,6 +6,7 @@ import { requireActiveBillingAccess } from '@/features/billing'
 import { validateCaptureBillingAccess } from '@/features/capture/actions'
 import { revalidateReportWorkflow, invalidateReportApprovalForSessionId } from '@/features/reports/approval-state'
 import { recordUsageEvent } from '@/features/usage'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import type { Database } from '@/lib/supabase/database.types'
 
@@ -20,7 +21,7 @@ const item = z.object({
   form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100),
 })
 const input = z.object({
-  op: z.enum(['identity','list','open','read','upload','download','put','prepare','approve','retrieve','finals']),
+  op: z.enum(['identity','list','open','read','upload','download','put','prepare','approve','retrieve','finals','revision','delete']),
   userID: id.optional(), organizationID: id.optional(), session: id.optional(),
   title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
   date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
@@ -48,25 +49,40 @@ export async function POST(request: Request) {
     if (org !== b.organizationID || user !== b.userID) return fail('Workspace changed. Sign in with the linked account.', 403)
     const db = await createClient()
     const owned = () => db.from('documentation_sessions')
-      .select('id,title,customer_name,created_at,status,review_status,offline_client_id,workflow_template_id')
+      .select('id,title,customer_name,created_at,updated_at,status,review_status,offline_client_id,workflow_template_id')
       .eq('organization_id', org).eq('created_by', profile.id).is('deleted_at', null).is('archived_at', null)
     if (b.op === 'finals') {
       const {data,error} = await owned().or('review_status.eq.ready_for_delivery,status.eq.finalized')
         .order('created_at',{ascending:false}).limit(100)
       if (error) return unavailable()
-      return reply({sessions:data.map(s=>({id:s.id,title:s.title}))})
+      return reply({sessions:data.map(s=>({id:s.id,title:s.title,version:s.updated_at}))})
     }
     if (b.op === 'list') {
       const { data, error } = await owned().eq('status','capturing').eq('review_status','draft')
         .is('workflow_template_id', null).order('created_at',{ ascending:false }).limit(100)
       if (error) return unavailable()
-      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title })) })
+      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title, version:s.updated_at })) })
     }
     const sid = b.session
     if (!sid) return fail('Missing session.',400)
     const lookup = () => owned().eq('id',sid).maybeSingle()
     let found = await lookup()
     if (found.error) return unavailable()
+    if (b.op === 'delete') {
+      // A retry after a lost response or a never-uploaded device draft is a no-op.
+      if (!found.data) return reply({deleted:true})
+      if (!found.data.updated_at || (b.version && b.version !== found.data.updated_at)) return conflict()
+      const now = new Date().toISOString()
+      const result = await createAdminClient().from('documentation_sessions')
+        .update({deleted_at:now, updated_at:now}).eq('id',sid)
+        .eq('organization_id',org).eq('created_by',profile.id)
+        .eq('updated_at',found.data.updated_at).is('deleted_at',null).is('archived_at',null)
+        .select('id').maybeSingle()
+      if (result.error) return unavailable()
+      if (!result.data) return conflict()
+      revalidateReportWorkflow(sid)
+      return reply({deleted:true})
+    }
     const offlineID = 'cred-ios:' + sid
     if (b.op === 'open' && !found.data && b.title && b.date) {
       const { error } = await db.from('documentation_sessions').insert({
@@ -79,7 +95,11 @@ export async function POST(request: Request) {
     }
     const session = found.data
     if (!session || (b.op === 'open' && session.offline_client_id !== offlineID)) return conflict()
-    if (session.status !== 'capturing' || session.review_status !== 'draft' || session.workflow_template_id) {
+    // Approved originals are read-only. Revisions must sync as new sessions.
+    const final = session.status === 'finalized' || session.review_status === 'ready_for_delivery'
+    if (b.op === 'revision' && !final) return conflict()
+    const copying = final && (b.op === 'revision' || b.op === 'download')
+    if (!copying && (session.status !== 'capturing' || session.review_status !== 'draft' || session.workflow_template_id)) {
       return fail('This web inspection is locked or requires its web workflow.')
     }
     const bucket = db.storage.from('documentation-captures')
@@ -108,6 +128,7 @@ export async function POST(request: Request) {
       if (signed.error) return unavailable()
       return reply({url:signed.data.signedUrl,size:photo.file_size_bytes,digest:photo.content_hash_sha256})
     }
+    if (copying && b.op !== 'revision') return conflict()
     const groups = await db.from('documentation_items').select('id,item_kind,title,item_order,include_in_report,review_status,client_item_id')
       .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null).order('item_order').limit(501)
     const captures = await rows().order('attachment_order').limit(501)
@@ -127,6 +148,11 @@ export async function POST(request: Request) {
         at:Date.parse(first.captured_at), form:g.item_kind === 'document', voice:first.note_source === 'voice',
         photos:attachments.filter(c => c.storage_path).map(c => c.id), version:first.updated_at }]
     })
+    if (b.op === 'revision') {
+      if (entries.length !== groups.data.length || !entries.length) return conflict()
+      return reply({id:sid,title:session.title,customer:session.customer_name || '',
+        date:Date.parse(session.created_at || '') || 0,items:entries})
+    }
     const revision = evidenceRevision(session,groups.data,captures.data)
     if (['prepare','approve','retrieve'].includes(b.op)) {
       if (!entries.length) return conflict()
