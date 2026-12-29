@@ -84,6 +84,13 @@ else
 fi
 # Verify the signed product, including the automatic signing fallback.
 appInfo="$folder/CRED.xcarchive/Products/Applications/CRED.app/Info.plist"
+sdkName=$(plutil -extract DTSDKName raw "$appInfo")
+minimum=$(plutil -extract MinimumOSVersion raw "$appInfo")
+echo "CRED archive SDK: $sdkName, minimum iOS: $minimum"
+[[ "$sdkName" == iphoneos27.* && "$minimum" == 17.0 ]] || {
+  echo "::error::Unexpected SDK or minimum supported iOS version"
+  exit 1
+}
 if [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$appInfo")" != false ]]; then
   echo "::error::Missing or unexpected CRED encryption declaration"
   exit 1
