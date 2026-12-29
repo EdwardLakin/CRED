@@ -99,7 +99,13 @@ final class SyncProgress: ObservableObject {
               preferences: Binding<Preferences>? = nil, canApply: () -> Bool, importing: UUID? = nil) async -> Bool {
         guard !running, !blocked else { return false }
         running = true
-        defer { running = false }
+        let priorMessage = message
+        defer {
+            running = false
+            if importing != nil && (Task.isCancelled || message == "Downloading inspection…") {
+                message = priorMessage
+            }
+        }
         let api = WorkspaceAPI(account)
         do {
             let quiet = loadedIndex && message == "Workspace synced" && importing == nil
@@ -112,8 +118,12 @@ final class SyncProgress: ObservableObject {
                 seed.business = try archive.loadPreferences(defaultInspector: "").business
                 let next = try await api.reconcile(seed, archive: archive, importing: remote)
                 try Task.checkCancellation()
-                guard canApply() else { return false }
+                guard canApply() else {
+                    message = "Opening paused. Tap the draft again to retry."
+                    return false
+                }
                 try archive.applyVerified(next, replacing: nil, jobs: &jobs.wrappedValue)
+                choices.removeAll { $0.id == importing }
                 message = "Downloaded for offline use"
                 return true
             }

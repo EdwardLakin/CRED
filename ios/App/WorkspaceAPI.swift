@@ -79,7 +79,7 @@ final class WorkspaceAPI {
         var body = payload
         body.userID = account?.userID
         body.organizationID = account?.organizationID
-        let data = try await authenticated("api/ios/v1/sync", body: JSONEncoder().encode(body))
+        let data = try await authenticated("api/ios/v1/sync", body: JSONEncoder().encode(body), timeout: body.op == "read" ? 20 : 60)
         return try JSONDecoder().decode(T.self, from: data)
     }
 
@@ -91,7 +91,7 @@ final class WorkspaceAPI {
         return pdf
     }
 
-    private func authenticated(_ path: String, body: Data? = nil) async throws -> Data {
+    private func authenticated(_ path: String, body: Data? = nil, timeout: TimeInterval = 60) async throws -> Data {
         try Task.checkCancellation()
         let store = WKWebsiteDataStore.default().httpCookieStore
         let storedCookies: [HTTPCookie] = await withCheckedContinuation { continuation in
@@ -108,6 +108,7 @@ final class WorkspaceAPI {
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue("1", forHTTPHeaderField: "X-CRED-iOS")
         request.httpBody = body
+        request.timeoutInterval = timeout
         let (bytes, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw SyncFailure.temporary }
