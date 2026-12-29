@@ -52,6 +52,10 @@ extension Inspection {
 enum SaveState: Equatable {
     case local, pending, synced, signed, attention
 
+    func isVisibleOnDashboard(for job: Inspection) -> Bool {
+        self != .synced || job.isApproved || !job.findings.isEmpty
+    }
+
     init(job: Inspection, connected: Bool, problem: Bool) {
         if !connected { self = .local }
         else if problem { self = .attention }

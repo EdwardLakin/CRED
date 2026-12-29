@@ -352,7 +352,9 @@ private struct InspectionCard: View {
                 Text(job.asset).font(.headline).lineLimit(2)
                 Text("\(date) · \(job.findings.count) \(job.findings.count == 1 ? "item" : "items")")
                     .font(.subheadline).foregroundStyle(Color.credMuted)
-                if let state { SaveStateLabel(state: state).font(.caption) }
+                if let state, state.isVisibleOnDashboard(for: job) {
+                    SaveStateLabel(state: state).font(.caption)
+                }
                 let color = job.isApproved ? Color.credSuccess : Color.credBlue
                 HStack(spacing: 4) {
                     if job.isApproved { Image(systemName: "checkmark.circle.fill") }

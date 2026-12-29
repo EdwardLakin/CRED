@@ -2,6 +2,15 @@ import XCTest
 @testable import InspectionCore
 
 final class PresentationTests: XCTestCase {
+    func testEmptyDraftHidesOnlyEvidenceSyncedOnDashboard() {
+        var job = Inspection(asset: "New Session", customer: "", inspector: "")
+        XCTAssertFalse(SaveState.synced.isVisibleOnDashboard(for: job))
+        XCTAssertTrue(SaveState.pending.isVisibleOnDashboard(for: job))
+        XCTAssertTrue(SaveState.attention.isVisibleOnDashboard(for: job))
+        job.save(Finding(note: "Check flooring"))
+        XCTAssertTrue(SaveState.synced.isVisibleOnDashboard(for: job))
+    }
+
     func testFourStepsAndLabels() {
         XCTAssertEqual(ReportStage.allCases.map(\.rawValue), ["Capture", "Review", "Approve", "Export"])
         XCTAssertEqual(ReportStage.allCases.map(\.position), [0,1,2,3])
