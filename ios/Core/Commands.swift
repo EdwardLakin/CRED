@@ -6,6 +6,7 @@ enum VoiceIntent: Equatable {
     static func parse(_ input: String, prompted: Bool, wake: WakeWord = .cred) -> Self? {
         let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         var words = input.trimmingCharacters(in: trim)
+        guard !words.isEmpty else { return nil }
         let key = wake.rawValue.lowercased()
         if words.lowercased().hasPrefix("hey ") {
             words = String(words.dropFirst(4)).trimmingCharacters(in: trim)
@@ -20,7 +21,7 @@ enum VoiceIntent: Equatable {
         case "": return .wake
         case "stop listening", "stop voice": return .stop
         case "what's next", "what’s next", "next item", "what is next": return .next
-        case "save item", "save this item", "confirm": return .confirm
+        case "save item", "save this item", "save it", "save that", "confirm": return .confirm
         case "read back the last finding", "read last finding", "read back last finding": return .readLast
         case "cancel item", "discard item": return .cancel
         case "take a photo", "take photo", "take a picture", "take picture", "another photo", "take another picture", "take another photo",

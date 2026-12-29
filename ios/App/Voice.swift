@@ -69,6 +69,9 @@ final class Voice: ObservableObject {
     private var routeTask: Task<Void, Never>?
     private var resetTask: Task<Void, Never>?
     private var candidate = ""
+    private var conversation = CaptureConversation()
+    private var inspectionContext: (() -> String)?
+    private var inference: Task<Void, Never>?
     private var prompted = false
     private var activated = false
     private var ducked = false
@@ -79,15 +82,17 @@ final class Voice: ObservableObject {
 
     // A screen can only clear its own registration; late callbacks cannot
     // send a command to a previous inspection.
-    func setContext(_ id: UUID, _ handle: @escaping (VoiceIntent) -> String?) {
+    func setContext(_ id: UUID, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
         let changed = scope != id
         scope = id
+        inspectionContext = context
         handler = handle
         if changed && handsFree && engine?.isRunning == true { resetToWake() }
     }
     func clearContext(_ id: UUID) {
         guard scope == id else { return }
         scope = nil
+        inspectionContext = nil
         handler = nil
         if handsFree && engine?.isRunning == true { resetToWake() }
     }
@@ -171,6 +176,8 @@ final class Voice: ObservableObject {
     }
     private func endRecognition() {
         cycle = UUID()
+        inference?.cancel()
+        inference = nil
         silence?.cancel()
         deadline?.cancel()
         gate.replace(nil)
@@ -215,9 +222,10 @@ final class Voice: ObservableObject {
         }
         candidate = ""
         partial = ""
+        if !prompt { conversation = CaptureConversation() }
         prompted = prompt
         commandActive = prompt
-        status = handsFree ? (prompt ? "Listening for command…" : "Listening for CRED…") : "Listening…"
+        status = handsFree ? (prompt ? "Conversation active…" : "Listening for CRED…") : "Listening…"
         let current = cycle
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
@@ -274,24 +282,53 @@ final class Voice: ObservableObject {
         }
         if handsFree {
             deadline = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(prompt ? 12 : 40))
+                try? await Task.sleep(for: .seconds(prompt ? CaptureConversation.idleSeconds : 40))
                 guard let self, !Task.isCancelled, self.cycle == current else { return }
+                // An in-progress utterance has its own end-of-speech timer.
+                if prompt && !self.candidate.isEmpty { return }
                 self.process()
             }
         }
     }
     private func process() {
-        let intent = VoiceIntent.parse(candidate, prompted: prompted)
+        let input = candidate
+        let intent = VoiceIntent.parse(input, prompted: prompted)
         endRecognition()
         partial = ""
         candidate = ""
         guard handsFree else { return }
         guard let intent else { beginRecognition(prompt: false); return }
         if intent == .stop { stop("Voice paused"); return }
+        if CaptureConversation.ends(input) { beginRecognition(prompt: false); return }
+        if intent == .unknown, let context = inspectionContext?() {
+            let current = cycle
+            let history = conversation.turns
+            status = "Thinking…"
+            inference = Task { [weak self] in
+                let (action, answer) = await CaptureAssistant.respond(input: input, context: context, history: history)
+                guard let self, !Task.isCancelled, self.cycle == current, self.handsFree else { return }
+                guard self.inspectionContext?() == context else { self.beginRecognition(prompt: false); return }
+                if let action { self.apply(action, input: input) }
+                else { self.respond(answer, input: input) }
+            }
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard let self, !Task.isCancelled, self.cycle == current else { return }
+                self.speak("That took too long. Say CRED to try again.", expectsAnswer: false)
+            }
+            return
+        }
+        apply(intent, input: input)
+    }
+    private func apply(_ intent: VoiceIntent, input: String) {
         let reply = handler?(intent) ?? (scope == nil ? "Open an inspection to capture items." : nil)
         guard handsFree else { return }
-        if let reply { speak(reply, expectsAnswer: intent == .wake || reply.hasSuffix("?")) }
+        if let reply { respond(reply, input: input) }
         else { beginRecognition(prompt: false) }
+    }
+    private func respond(_ reply: String, input: String) {
+        if scope != nil { conversation.remember(input, reply) }
+        speak(reply, expectsAnswer: scope != nil)
     }
     private func speak(_ reply: String, expectsAnswer: Bool) {
         endRecognition()
@@ -422,6 +459,7 @@ final class Voice: ObservableObject {
         }
         if handsFree { partial = "" }
         candidate = ""
+        conversation = CaptureConversation()
         prompted = false
         handsFree = false
         commandActive = false

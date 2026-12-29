@@ -87,7 +87,15 @@ struct Workspace: View {
     private func bindVoice() {
         if visible && checked && preferences.voice && screen == .capture && !job.isApproved &&
             recovered == nil && editing == nil && !snap && !requestingCamera && !details && !confirmEdit && !discardSpoken {
-            command.setContext(scope) { intent in
+            command.setContext(scope, context: {
+                let recent = job.findings.suffix(4).map { item in
+                    "\(item.displayTitle.prefix(80)): \(item.note.prefix(180))"
+                }.joined(separator: "\n")
+                let draft = spokenItem.map { item in
+                    "\(item.displayTitle.prefix(80)), \(item.severity?.rawValue ?? "unrated"), \(item.note.suffix(400)), \(item.photoIDs.count) photos"
+                } ?? "none"
+                return "Area: \(spokenArea). Draft: \(draft). Saved count: \(job.findings.count). Most recent:\n\(recent)"
+            }) { intent in
                 guard visible, screen == .capture, editing == nil, !snap, !requestingCamera, !job.isApproved else {
                     return "Open an editable inspection to capture items."
                 }
