@@ -131,3 +131,28 @@ extension ReportRenderTests {
         }
     }
 }
+
+extension ReportRenderTests {
+    func testCoverSummaryAndOptInIdentificationPages() throws {
+        try archive.write([])
+        let photo = UUID(), label = UUID()
+        let data = try XCTUnwrap(fixture(CGSize(width: 300, height: 200)).jpegData(compressionQuality: 0.8))
+        for id in [photo, label] { try data.write(to: archive.photo(id)) }
+        var job = Inspection(asset: "Vehicle", customer: "Sample", inspector: "Reviewer")
+        job.findings = (1...4).map { Finding(note: "Observation \($0)") }
+        job.profile = AssetProfile(kind: "truck", fields: ["Unit": "A123"], cover: photo, labels: [label])
+        func document(_ job: Inspection) throws -> PDFDocument {
+            try XCTUnwrap(PDFDocument(data: Report.render(job, draft: true, archive: archive)))
+        }
+        let before = try document(job)
+        XCTAssertTrue(before.string?.contains("A123") == true)
+        XCTAssertTrue(before.string?.contains("Inspection summary") == true)
+        job.profile?.appendix = true
+        let after = try document(job)
+        XCTAssertEqual(after.pageCount, before.pageCount + 1)
+        job.profile?.compact = true
+        XCTAssertLessThan(try document(job).pageCount, after.pageCount)
+        try FileManager.default.removeItem(at: archive.photo(photo))
+        XCTAssertThrowsError(try Report.render(job, draft: true, archive: archive))
+    }
+}

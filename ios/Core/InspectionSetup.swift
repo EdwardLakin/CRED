@@ -17,6 +17,7 @@ extension Inspection {
     var isApproved: Bool { reviewed && signature != nil && reviewable }
 
     var coverID: UUID? {
+        if let cover = profile?.cover { return cover }
         for item in findings {
             if let first = item.photoIDs.first { return item.displayed(first) }
         }

@@ -71,8 +71,23 @@ final class Voice: ObservableObject {
     func enterInspection(_ id: UUID) -> Bool {
         guard launchID == id, handsFree, scope != nil else { return false }
         launchID = nil
-        speak("Inspection started. What do you see?", expectsAnswer: true)
+        // The asset sheet starts the setup conversation.
         return true
+    }
+
+    var assetAction: ((String) -> Bool)?
+    private var assetInput: ((String) -> Void)?
+    func bindAssets(_ id: UUID, receive: @escaping (String) -> Void) {
+        setContext(id) { _ in nil }
+        assetInput = receive
+    }
+    func askAsset(_ text: String) {
+        guard handsFree, engine?.isRunning == true else { return }
+        player?.stop()
+        speak(text, expectsAnswer: true)
+    }
+    func awaitWake() {
+        if handsFree && engine?.isRunning == true { resetToWake() }
     }
 
     private var scope: UUID?
@@ -102,6 +117,8 @@ final class Voice: ObservableObject {
     // send a command to a previous inspection.
     func setContext(_ id: UUID, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
         let changed = scope != id
+        assetInput = nil
+        assetAction = nil
         scope = id
         inspectionContext = context
         handler = handle
@@ -109,6 +126,8 @@ final class Voice: ObservableObject {
     }
     func clearContext(_ id: UUID) {
         guard scope == id else { return }
+        assetInput = nil
+        assetAction = nil
         scope = nil
         inspectionContext = nil
         handler = nil
@@ -318,8 +337,13 @@ final class Voice: ObservableObject {
         guard let intent else { beginRecognition(prompt: false); return }
         if intent == .stop { stop("Voice paused"); return }
         if CaptureConversation.ends(input) { beginRecognition(prompt: false); return }
+        if let assetInput {
+            assetInput(SpokenInspection.body(input))
+            return
+        }
         if scope == nil, let createInspection {
-            switch setup.hear(input) {
+            let event: SpokenInspection.Outcome = AssetProfile.launch(input) == nil ? setup.hear(input) : .create(input)
+            switch event {
             case .ask(let question): speak(question, expectsAnswer: true)
             case .finish(let message): speak(message, expectsAnswer: false)
             case .create(let title):
@@ -330,6 +354,10 @@ final class Voice: ObservableObject {
                     speak("Could not start the inspection. Check the dashboard.", expectsAnswer: false)
                 }
             }
+            return
+        }
+        if scope != nil, let assetAction, assetAction(SpokenInspection.body(input)) {
+            beginRecognition(prompt: false)
             return
         }
         if scope != nil, SpokenInspection.requestedType(input) != nil {

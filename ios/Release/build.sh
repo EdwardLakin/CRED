@@ -15,10 +15,12 @@ xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
 simulator=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
-phones=[d["udid"] for runtime in sorted(devices,reverse=True) if ".iOS-" in runtime
+phones=[d for runtime in sorted(devices,reverse=True) if ".iOS-" in runtime
         for d in devices[runtime] if d["name"].startswith("iPhone")]
 if not phones: sys.exit("An iPhone simulator is required for report checks")
-print(phones[0])')
+standard=[d for d in phones if d["name"] in ("iPhone 17", "iPhone 17 Pro", "iPhone 16 Pro")]
+regular=[d for d in phones if "Duo" not in d["name"]]
+print((standard or regular or phones)[0]["udid"])')
 xcodebuild -project CRED.xcodeproj -scheme CREDReportTests \
   -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
   CODE_SIGNING_ALLOWED=NO test
