@@ -12,7 +12,7 @@ struct HomeHeader: View {
 
     var body: some View {
         ZStack {
-            Text("CRED").font(.system(size: 26, weight: .heavy)).tracking(-0.7)
+            CredWordmark(height: 32)
             HStack {
                 if let back {
                     Button(action: back) {
