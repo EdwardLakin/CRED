@@ -87,7 +87,12 @@ appInfo="$folder/CRED.xcarchive/Products/Applications/CRED.app/Info.plist"
 sdkName=$(plutil -extract DTSDKName raw "$appInfo")
 minimum=$(plutil -extract MinimumOSVersion raw "$appInfo")
 echo "CRED archive SDK: $sdkName, minimum iOS: $minimum"
-[[ "$sdkName" == iphoneos27.* && "$minimum" == 17.0 ]] || {
+expectedMinimum=$(sed -nE 's/^[[:space:]]+iOS: "([0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' project.yml)
+[[ "$expectedMinimum" =~ ^[0-9]+\.[0-9]+$ ]] || {
+  echo "::error::Cannot determine configured iOS deployment target"
+  exit 1
+}
+[[ "$sdkName" == iphoneos27.* && "$minimum" == "$expectedMinimum" ]] || {
   echo "::error::Unexpected SDK or minimum supported iOS version"
   exit 1
 }
