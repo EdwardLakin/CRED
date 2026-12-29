@@ -156,7 +156,23 @@ struct AssetEditor: View {
         }
         if ["yes", "yes please", "sure", "correct", "confirm", "take photo", "take a picture"].contains(phrase) { accept(true); return }
         if ["skip", "skip that", "no", "no thanks", "not now"].contains(phrase) { accept(false); return }
-        if phrase == "go back" { go(.cover); return }
+        if phrase == "go back" {
+            suggestions = [:]
+            switch step {
+            case .purpose: go(.identifier)
+            case .ready: go(.purpose)
+            case .meter, .lookup: go(.label)
+            case .identifier: go(nextID)
+            default: go(.cover)
+            }
+            return
+        }
+        if step == .review && ["that's incorrect", "that’s incorrect", "incorrect", "try again"].contains(phrase) {
+            let purpose = suggestions["Purpose"] != nil
+            suggestions = [:]
+            go(purpose ? .purpose : .identifier)
+            return
+        }
         if !raw.isEmpty && (step == .identifier || step == .purpose) {
             review([step == .purpose ? "Purpose" : profile.identifier: String(raw.prefix(150))], then: step == .purpose ? .ready : .identifier)
         } else { go(step) }
@@ -275,6 +291,13 @@ struct AssetEditor: View {
         }
     }
 
+    private func field(_ key: String) -> Binding<String> {
+        Binding(get: { profile.fields[key] ?? "" }, set: { profile.fields[key] = $0 })
+    }
+    private func suggestion(_ key: String) -> Binding<String> {
+        Binding(get: { suggestions[key] ?? "" }, set: { suggestions[key] = $0 })
+    }
+
     private var guide: some View {
         Section {
             if busy {
@@ -290,14 +313,14 @@ struct AssetEditor: View {
                 if step == .review {
                     ForEach(suggestions.keys.sorted(), id: \.self) { key in
                         LabeledContent(key) {
-                            TextField(key, text: $suggestions[key, default: ""]).multilineTextAlignment(.trailing)
+                            TextField(key, text: suggestion(key)).multilineTextAlignment(.trailing)
                         }
                     }
                 }
                 HStack {
                     if step == .identifier || step == .purpose {
                         let key = step == .purpose ? "Purpose" : profile.identifier
-                        TextField(key, text: $profile.fields[key, default: ""])
+                        TextField(key, text: field(key))
                         Button("Next") { accept(false) }
                     } else {
                         Button(step == .review ? "Use details" : step == .ready ? "Done" : "Yes") { accept(true) }.bold()
@@ -306,6 +329,7 @@ struct AssetEditor: View {
                     }
                 }.buttonStyle(.borderless)
                 if step != .ready { Button("Skip remaining setup", action: finish) }
+                if step == .review { Text("Only accepted values are added. Skip remaining setup discards these suggestions.").font(.caption) }
             }
             if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary) }
             if voiceFlow { Text(voice.status).font(.caption).foregroundStyle(.secondary) }
@@ -362,7 +386,7 @@ struct AssetEditor: View {
             if profile.property { Button("Suggest address from current location", action: locate) }
             ForEach(profile.ordered, id: \.self) { key in
                 LabeledContent(key) {
-                    TextField("Optional", text: $profile.fields[key, default: ""], axis: .vertical)
+                    TextField("Optional", text: field(key), axis: .vertical)
                         .multilineTextAlignment(.trailing)
                 }
             }
@@ -374,7 +398,7 @@ struct AssetEditor: View {
                     fieldName = ""
                 }.buttonStyle(.borderless)
             }
-            if profile.fields["VIN"] != nil {
+            if !(profile.fields["VIN"] ?? "").isEmpty {
                 Button("Send VIN to NHTSA for vehicle details", action: decode)
                 if profile.queuedVIN != nil { Button("Cancel queued VIN lookup") { profile.queuedVIN = nil } }
             }
@@ -386,6 +410,10 @@ struct AssetEditor: View {
             Toggle("Compact layout", isOn: $profile.compact)
             Text("Separate cover and summary for longer reports. Compact layout keeps findings beside asset details when space allows.").font(.caption)
             if !inspection.findings.isEmpty {
+                if !profile.summary.isEmpty && profile.summarySource != inspection.summaryEvidence {
+                    Text("Findings changed. Review or edit the summary to include it in the PDF.").foregroundStyle(.orange)
+                    Button("Confirm existing summary") { profile.summarySource = inspection.summaryEvidence }
+                }
                 Button("Draft summary from findings on device") {
                     busy = true
                     work = Task {
@@ -419,7 +447,7 @@ struct AssetEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: finish).disabled(busy || step == .review) }
             }
             .sheet(isPresented: $camera, onDismiss: processPhoto) {
-                Camera(crop: crop && photo == .cover, automatic: voiceFlow && !crop) { image in
+                Camera(crop: crop && photo == .cover, automatic: voiceFlow && !(crop && photo == .cover)) { image in
                     captured = image
                     camera = false
                 }.ignoresSafeArea()
@@ -428,7 +456,10 @@ struct AssetEditor: View {
                 if let preview { Image(uiImage: preview).resizable().scaledToFit() }
             }
             .onAppear {
-                guard !started else { return }
+                guard !started else {
+                    if !closing { voice.bindAssets(scope, receive: hear) }
+                    return
+                }
                 started = true
                 voiceFlow = guided && voice.handsFree
                 voice.bindAssets(scope, receive: hear)
@@ -437,7 +468,7 @@ struct AssetEditor: View {
                 else { go(profile.pendingSetup ? .cover : .ready) }
             }
             .onDisappear {
-                if !camera && !closing {
+                if !camera && !closing && preview == nil {
                     voice.clearContext(scope)
                     location.cancel()
                     work?.cancel()
