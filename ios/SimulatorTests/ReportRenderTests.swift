@@ -103,3 +103,31 @@ extension ReportRenderTests {
         XCTAssertGreaterThan(dark, 300)
     }
 }
+
+extension ReportRenderTests {
+    func testDesignsRenderAndRespectMarkup() throws {
+        try archive.write([])
+        let image = try XCTUnwrap(fixture(CGSize(width: 160, height: 96)).pngData())
+        let ids = (0..<3).map { _ in UUID() }
+        for id in ids { try image.write(to: archive.photo(id)) }
+        var job = Inspection(asset: "Vehicle", customer: "", inspector: "Alex")
+        var item = Finding(note: "Shared note", photoIDs: ids, name: "Rear bumper")
+        item.mark(ids[1], copy: UUID())
+        job.save(item)
+        job.design = ReportDesign()
+        XCTAssertThrowsError(try Report.render(job, draft: true, archive: archive))
+        for theme in ReportDesign.Theme.allCases {
+            for layout in ReportDesign.Layout.allCases {
+                job.design = ReportDesign(theme: theme, layout: layout, markup: false, header: "Inspection", footer: "Northline")
+                let signed = try XCTUnwrap(job.approvedCopy(inspector: "Alex", ink: image, confirmed: true))
+                let data = try Report.render(signed, draft: false, archive: archive)
+                let pdf = try XCTUnwrap(PDFDocument(data: data))
+                let text = try XCTUnwrap(pdf.string)
+                XCTAssertTrue(text.contains("Northline"))
+                XCTAssertEqual(text.components(separatedBy: "Shared note").count, 2)
+                XCTAssertTrue(text.contains("INSPECTOR APPROVAL"))
+                if layout == .featured { XCTAssertEqual(pdf.pageCount, 1) }
+            }
+        }
+    }
+}

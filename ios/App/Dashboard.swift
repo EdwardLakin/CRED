@@ -89,7 +89,7 @@ struct Dashboard: View {
     private func start(_ job: Inspection) throws {
         guard ready else { throw CocoaError(.fileReadUnknown) }
         var job = job
-        job.business = preferences.business
+        preferences.applyingDefaults(to: &job)
         try archive.insert(job, into: &jobs)
         if preferences.inspector.isEmpty {
             if account == nil { defaultInspector = job.inspector }

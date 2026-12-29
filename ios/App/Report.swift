@@ -2,6 +2,14 @@ import UIKit
 import PDFKit
 import CryptoKit
 
+extension ReportDesign {
+    var tint: UIColor {
+        let rgb = Int(accent.dropFirst(), radix: 16) ?? 0x145BFF
+        return UIColor(red: CGFloat((rgb >> 16) & 255)/255, green: CGFloat((rgb >> 8) & 255)/255,
+                       blue: CGFloat(rgb & 255)/255, alpha: 1)
+    }
+}
+
 enum Report {
     enum Failure: LocalizedError {
         case draft, missing, invalid
@@ -58,6 +66,7 @@ enum Report {
         guard job.readyForApproval, draft || (job.reviewed && job.reviewable && job.signature != nil) else {
             throw Failure.draft
         }
+        let design = job.design
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         var missing = false
         let logo = job.business?.logo.flatMap { UIImage(data: $0) }
@@ -70,10 +79,14 @@ enum Report {
                 var number = 0
                 var y: CGFloat = 0
                 let ink = UIColor(red: 0.045, green: 0.105, blue: 0.19, alpha: 1)
-                let blue = UIColor(red: 0.035, green: 0.31, blue: 0.98, alpha: 1)
+                let accent = design?.tint ?? UIColor(red: 0.035, green: 0.31, blue: 0.98, alpha: 1)
+                var white: CGFloat = 0
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+                accent.getRed(&r, green: &g, blue: &b, alpha: &white)
+                let blue = 0.21*r + 0.72*g + 0.07*b > 0.55 ? ink : accent
                 let muted = UIColor(red: 0.30, green: 0.38, blue: 0.51, alpha: 1)
                 func line(_ top: CGFloat, accent: Bool = false) {
-                    (accent ? blue : UIColor(white: 0.86, alpha: 1)).setFill()
+                    (accent ? (design?.tint ?? blue) : UIColor(white: 0.86, alpha: 1)).setFill()
                     context.fill(CGRect(x: 36, y: top, width: 540, height: accent ? 2 : 1))
                 }
                 func label(_ text: String, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ size: CGFloat,
@@ -100,23 +113,49 @@ enum Report {
                     context.beginPage()
                     number += 1
                     if measuring { count = number } else { renderedPages = number }
-                    var left: CGFloat = 36
-                    if let logo {
-                        draw(logo, in: CGRect(x: 36, y: 18, width: 52, height: 40))
-                        left = 98
+                    let modern = design?.theme == .modern
+                    let minimal = design?.theme == .minimal
+                    if modern {
+                        ink.setFill()
+                        context.fill(CGRect(x: 36, y: 10, width: 540, height: 56))
+                        accent.setFill()
+                        let sash = UIBezierPath()
+                        sash.move(to: CGPoint(x: 326, y: 66))
+                        sash.addLine(to: CGPoint(x: 360, y: 10))
+                        sash.addLine(to: CGPoint(x: 381, y: 10))
+                        sash.addLine(to: CGPoint(x: 347, y: 66))
+                        sash.close()
+                        sash.fill()
                     }
-                    label(job.reportBrand, left, 28, 385 - left, 17, ink, bold: true)
-                    label((draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber, 386, 21, 190, 10, blue, bold: true, right: true)
-                    label(job.date.formatted(date: .long, time: .omitted), 386, 38, 190, 10, muted, right: true)
-                    line(66, accent: true)
-                    label(job.asset, 36, 78, 540, 27, ink, bold: true)
+                    var left: CGFloat = modern ? 46 : 36
+                    if let logo {
+                        if modern {
+                            UIColor.white.setFill()
+                            context.fill(CGRect(x: 43, y: 17, width: 54, height: 42))
+                        }
+                        draw(logo, in: CGRect(x: modern ? 44 : 36, y: 18, width: 52, height: 40))
+                        left = modern ? 106 : 98
+                    }
+                    label(job.reportBrand, left, 28, (modern ? 322 : 385) - left, minimal ? 14 : 17, modern ? .white : ink, bold: true)
+                    label((draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber, 386, 21, modern ? 180 : 190, 10, modern ? .white : blue, bold: true, right: true)
+                    label(job.date.formatted(date: .long, time: .omitted), 386, 38, modern ? 180 : 190, 10, modern ? .white : muted, right: true)
+                    if !minimal { line(66, accent: true) }
+                    let header = design?.header.trimmed ?? ""
+                    if !header.isEmpty { label(header, 36, 72, 540, 12, blue, bold: true) }
+                    label(job.asset, 36, header.isEmpty ? 78 : 87, 540, header.isEmpty ? 27 : 23, ink, bold: true)
                     label(job.customer.isEmpty ? job.templateTitle : job.customer, 36, 118, 315, 12, ink)
                     label(job.itemSummary, 354, 118, 222, 11, muted, bold: true, right: true)
-                    line(146)
-                    line(744)
-                    label("Prepared with CRED", 36, 754, 145, 10, muted, bold: true)
-                    label(job.reportBrand, 190, 754, 310, 10, muted, right: true)
-                    label("\(number) of \(count)", 505, 754, 71, 10, muted, right: true)
+                    line(146, accent: design != nil)
+                    line(744, accent: modern)
+                    if let design {
+                        label(design.footer, 36, 754, 450, 10, muted)
+                    } else {
+                        label("Prepared with CRED", 36, 754, 145, 10, muted, bold: true)
+                        label(job.reportBrand, 190, 754, 310, 10, muted, right: true)
+                    }
+                    if design?.pageNumbers != false {
+                        label("\(number) of \(count)", 505, 754, 71, 10, muted, right: true)
+                    }
                     y = 155
                 }
                 func paragraph(_ text: String, bold: Bool = false, continued: String? = nil) {
@@ -158,7 +197,7 @@ enum Report {
                     guard !measuring else { return }
                     autoreleasepool {
                         let size = ReportLayout.pixelLimit(width: rect.width, height: rect.height, form: item.isForm == true)
-                        guard let image = photoPreview(archive, item.displayed(id), size: size) else {
+                        guard let image = photoPreview(archive, design?.markup == false ? id : item.displayed(id), size: size) else {
                             missing = true
                             return
                         }
@@ -172,13 +211,14 @@ enum Report {
                     let title = item.step != nil || item.isForm == true || item.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                         ? item.displayTitle : "Finding \(index + 1)"
                     let heading = title + (item.severity.map { "   ·   " + $0.rawValue.capitalized } ?? "")
-                    let stamp = [item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
+                    let stamp = [design?.timestamps == false ? nil : item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
                         .compactMap { $0 }.joined(separator: "   /   ")
                     let ordinal = String(format: "%02d", index + 1)
                     let noteWidth: CGFloat = item.photoIDs.count == 1 ? 330 : 540
                     let noteHeight = height(item.note, width: noteWidth, font: .systemFont(ofSize: 12))
-                    let layout = ReportLayout.layout(for: item, titleHeight: height(heading, width: 290,
+                    var layout = ReportLayout.layout(for: item, titleHeight: height(heading, width: 290,
                         font: .boldSystemFont(ofSize: 16)), noteHeight: noteHeight)
+                    if let design, layout == .collage || design.fullWidth { layout = .flowing }
                     let block = layout.height(noteHeight: noteHeight)
                     if layout != .flowing {
                         if ReportLayout.breakBeforeItem(y: y, height: block, approval: reserve) { begin() }
@@ -201,7 +241,7 @@ enum Report {
                             attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
                         y += block
                     } else {
-                        let rows = item.reportRows
+                        let rows = design?.rows(item) ?? item.reportRows
                         if item.isForm == true && y > 155 { begin() }
                         let headingHeight = height(ordinal + "   " + heading, width: 540, font: .boldSystemFont(ofSize: 16))
                         let stampHeight = height(stamp, width: 540, font: .systemFont(ofSize: 13))
@@ -217,7 +257,7 @@ enum Report {
                         paragraph(stamp)
                         for row in rows {
                             let h = item.isForm == true ? CGFloat(490) : CGFloat(row.height)
-                            let width: CGFloat = row.ids.count == 1 ? 540 : 264
+                            let width = 552 / CGFloat(row.ids.count) - 12
                             if y + h > 734 {
                                 begin()
                                 label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
@@ -236,10 +276,12 @@ enum Report {
                 if let signature = job.signature {
                     guard let image = UIImage(data: signature.image) else { missing = true; return }
                     if y + ReportLayout.approvalHeight(nameHeight: nameHeight) > 734 { begin() }
-                    label("INSPECTOR APPROVAL", 36, y + 16, 320, 10, blue, bold: true)
-                    draw(signatureInk(image), in: CGRect(x: 370, y: y + 10, width: 200, height: 64))
+                    let signatureLeft = design?.signatureLeft == true
+                    let textX: CGFloat = signatureLeft ? 251 : 36
+                    label("INSPECTOR APPROVAL", textX, y + 16, 320, 10, blue, bold: true)
+                    draw(signatureInk(image), in: CGRect(x: signatureLeft ? 36 : 370, y: y + 10, width: 200, height: 64))
                     if nameHeight <= 36 {
-                        (job.inspector as NSString).draw(in: CGRect(x: 36, y: y + 34, width: 319, height: nameHeight + 3),
+                        (job.inspector as NSString).draw(in: CGRect(x: textX, y: y + 34, width: 319, height: nameHeight + 3),
                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: ink])
                         y += 40 + nameHeight
                     } else {
@@ -247,7 +289,7 @@ enum Report {
                         paragraph(job.inspector, bold: true)
                     }
                     if y > 720 { begin() }
-                    label("Approved " + signature.date.formatted(date: .long, time: .shortened), 36, y, 325, 10, muted)
+                    label("Approved " + signature.date.formatted(date: .long, time: .shortened), textX, y, 325, 10, muted)
                 }
             }
         }
