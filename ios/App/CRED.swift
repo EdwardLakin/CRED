@@ -54,6 +54,7 @@ struct Workspace: View {
     @State private var pdf: URL?
 
     @State private var spokenItem: Finding?
+    @State private var spokenArea = ""
     @State private var snap = false
     @State private var requestingCamera = false
     @State private var waitingForUnlock = false
@@ -99,7 +100,19 @@ struct Workspace: View {
     func handle(_ intent: VoiceIntent) -> String? {
         do {
             switch intent {
-            case .wake: return "Ready."
+            case .wake: return "Ready. What would you like to capture?"
+            case .area(let area):
+                guard spokenItem == nil else { return "Save or cancel the current item first." }
+                spokenArea = String(area.prefix(120))
+                return "Area set to " + spokenArea + "."
+            case .rating(let rating):
+                guard var draft = spokenItem else { return "Start an item first." }
+                draft.severity = rating
+                try stage(draft)
+                return "Severity set to " + rating.rawValue + "."
+            case .readLast:
+                guard let last = job.findings.last else { return "No saved findings yet." }
+                return last.displayTitle + ". " + last.note
             case .stop: return nil
             case .next:
                 if let step = job.missing.first { return "Next, " + step.rawValue }
@@ -131,11 +144,15 @@ struct Workspace: View {
                 return "Item saved."
             case .named(let name):
                 guard spokenItem == nil else { return "Save or cancel this item first." }
-                try stage(job.namedItem(name))
+                var draft = job.namedItem(name)
+                if !spokenArea.isEmpty, draft.step == nil { draft.name = spokenArea + " — " + name }
+                try stage(draft)
                 return "Ready. Take a photo or add a note."
             case .new(let words):
                 guard spokenItem == nil else { return "Save item, add note, or cancel item first." }
-                try stage(job.proposedFinding(words))
+                var draft = job.proposedFinding(words)
+                if !spokenArea.isEmpty { draft.note = "Area: " + spokenArea + "\n" + draft.note }
+                try stage(draft)
             case .append(let words):
                 var draft = spokenItem ?? Finding()
                 draft.dictate(words)
