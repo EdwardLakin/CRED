@@ -136,7 +136,13 @@ enum Report {
                         draw(logo, in: CGRect(x: modern ? 44 : 36, y: 18, width: 52, height: 40))
                         left = modern ? 106 : 98
                     }
-                    label(job.reportBrand, left, 28, (modern ? 322 : 385) - left, minimal ? 14 : 17, modern ? .white : ink, bold: true)
+                    if logo == nil, (job.business?.name.trimmed ?? "").isEmpty,
+                       let mark = UIImage(named: "CredWordmark", in: .main,
+                                          compatibleWith: UITraitCollection(userInterfaceStyle: modern ? .dark : .light)) {
+                        mark.draw(in: CGRect(x: left, y: 24, width: 91, height: 28))
+                    } else {
+                        label(job.reportBrand, left, 28, (modern ? 322 : 385) - left, minimal ? 14 : 17, modern ? .white : ink, bold: true)
+                    }
                     label((draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber, 386, 21, modern ? 180 : 190, 10, modern ? .white : blue, bold: true, right: true)
                     label(job.date.formatted(date: .long, time: .omitted), 386, 38, modern ? 180 : 190, 10, modern ? .white : muted, right: true)
                     if !minimal { line(66, accent: true) }

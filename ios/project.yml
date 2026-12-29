@@ -10,6 +10,8 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
+        UILaunchScreen:
+          UIImageName: CredWordmark
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: Listen for CRED and capture notes during a voice session you start, including while locked.
@@ -23,7 +25,6 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 1

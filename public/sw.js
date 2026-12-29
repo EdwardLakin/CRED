@@ -1,4 +1,4 @@
-const CACHE_VERSION = "cred-offline-7d4eed1de040047a";
+const CACHE_VERSION = "cred-offline-8fa88f2263cb886d";
 const OFFLINE_DOCUMENT = "/offline.html";
 const PRECACHE_ASSETS = [
   "/offline.html",
@@ -11,6 +11,8 @@ const PRECACHE_ASSETS = [
   "/apple-touch-icon.png",
   "/apple-touch-icon-precomposed.png",
   "/icons/cred-icon.svg",
+  "/icons/cred-wordmark.svg",
+  "/icons/cred-wordmark-dark.svg",
   "/icons/cred-maskable.svg",
   "/splash/cred-splash.svg"
 ];

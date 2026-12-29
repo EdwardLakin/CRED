@@ -40,7 +40,7 @@ struct CredHeader<Options: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
-                Text("CRED").font(.system(size: 24, weight: .heavy)).tracking(-0.7)
+                CredWordmark(height: 29)
                 HStack {
                     Button(action: back) { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                         .accessibilityLabel("Back")
@@ -168,5 +168,14 @@ struct SaveStateLabel: View {
         Label(state.text, systemImage: state.icon)
             .foregroundStyle(state == .attention ? Color.primary :
                                 state == .pending || state == .local ? Color.credMuted : Color.credSuccess)
+    }
+}
+
+struct CredWordmark: View {
+    var height: CGFloat = 32
+    var body: some View {
+        Image("CredWordmark").resizable().scaledToFit()
+            .frame(width: height * 388 / 120, height: height)
+            .accessibilityLabel("CRED")
     }
 }

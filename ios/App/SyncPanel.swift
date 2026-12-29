@@ -339,6 +339,7 @@ struct SyncPanel: View {
                     NavigationStack {
                         WebLogin(verify: verifyLogin).navigationTitle("CRED").navigationBarTitleDisplayMode(.inline)
                             .toolbar {
+                                ToolbarItem(placement: .principal) { CredWordmark(height: 24) }
                                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { login = false }.disabled(pending) }
                                 ToolbarItem(placement: .confirmationAction) {
                                     Button("Continue", action: verifyLogin).disabled(pending)

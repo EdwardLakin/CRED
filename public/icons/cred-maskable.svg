@@ -1,15 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
-  <title id="title">CRED maskable app icon</title>
-  <desc id="desc">Maskable CRED app icon with safe-zone centered logo artwork.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340" role="img" aria-labelledby="title">
+  <title id="title">CRED by ProFixIQ app icon</title>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#155dfc"/>
-      <stop offset="1" stop-color="#14213d"/>
+    <linearGradient id="blue" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#0035ff"/>
+      <stop offset="1" stop-color="#001ddc"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" fill="url(#bg)"/>
-  <circle cx="256" cy="240" r="124" fill="#ffffff"/>
-  <circle cx="256" cy="240" r="96" fill="#155dfc"/>
-  <text x="256" y="263" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="800" letter-spacing="2" fill="#ffffff">CRED</text>
-  <text x="256" y="376" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="800" letter-spacing="4" fill="#dbe3ef">PROFIXIQ</text>
+  <rect width="340" height="340" rx="0" fill="url(#blue)"/>
+  <path transform="translate(34 34) scale(.8)" fill="#fff" d="M249 97A114 114 0 1 0 187 281L150 239A69 69 0 1 1 217 128Z M153 224L180 197L207 222L294 146V194L204 279Z"/>
 </svg>
