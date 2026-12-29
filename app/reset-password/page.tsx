@@ -70,6 +70,7 @@ export default function ResetPassword() {
 
   return <main className="centered-page">
     <Card><div className="stack">
+      <span className="cred-logo" role="img" aria-label="CRED" />
       {status === 'loading' && <p>Opening reset link…</p>}
       {status === 'invalid' && <>
         <h1>Request a new link</h1>

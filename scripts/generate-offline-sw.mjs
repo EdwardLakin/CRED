@@ -35,6 +35,8 @@ const shellAssets = [
   "/apple-touch-icon.png",
   "/apple-touch-icon-precomposed.png",
   "/icons/cred-icon.svg",
+  "/icons/cred-wordmark.svg",
+  "/icons/cred-wordmark-dark.svg",
   "/icons/cred-maskable.svg",
   "/splash/cred-splash.svg",
 ];

@@ -1,0 +1,36 @@
+.cred-logo,
+.report-studio-appbar .cred-wordmark,
+.rsv2-brand > strong {
+  display: inline-block;
+  flex: none;
+  width: 112px;
+  aspect-ratio: 388 / 120;
+  vertical-align: middle;
+  background: url('/icons/cred-wordmark.svg') center / contain no-repeat;
+}
+
+/* The two report editors have white toolbars regardless of the site theme. */
+.report-studio-appbar .cred-wordmark,
+.rsv2-brand > strong {
+  width: 86px;
+  font-size: 0;
+  letter-spacing: 0;
+}
+
+[data-theme="dark"] .cred-logo {
+  background-image: url('/icons/cred-wordmark-dark.svg');
+}
+
+.auth-card-header,
+.dashboard-navigation {
+  flex-wrap: wrap;
+}
+
+.auth-card-header .cred-logo {
+  margin-right: auto;
+}
+
+.dashboard-navigation .cred-logo {
+  width: 96px;
+  align-self: center;
+}

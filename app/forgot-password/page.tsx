@@ -6,6 +6,7 @@ export default async function ForgotPassword({searchParams}: {searchParams: Prom
   const {sent, invalid} = await searchParams
   return <main className="centered-page">
     <Card><div className="stack">
+      <span className="cred-logo" role="img" aria-label="CRED" />
       <h1>{sent ? 'Check your email' : 'Reset your password'}</h1>
       {sent ? <>
         <p role="status">If that address has a CRED account, we’ll send a one-time reset link. Open the newest email on any device.</p>
