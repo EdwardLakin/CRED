@@ -82,13 +82,9 @@ struct CredSettings: View {
                                 } icon: { Image(systemName: "waveform").foregroundStyle(Color.credBlue) }
                             }.tint(.green).frame(minHeight: 43)
                             Divider()
-                            Menu {
-                                Picker("Wake word", selection: $draft.wake) {
-                                    ForEach(WakeWord.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                                }
-                            } label: {
-                                preferenceRow("Wake word", "waveform.path", draft.wake.rawValue)
-                            }.disabled(!draft.voice)
+                            preferenceRow("Wake word", "waveform.path", "CRED")
+                            Text("After sign-in, CRED listens on-device for its wake word, even with the phone locked. Pause on the Inspections screen or turn this off.")
+                                .font(.caption).foregroundStyle(Color.credMuted)
                             Divider()
                             Menu {
                                 Picker("Appearance", selection: $draft.appearance) {

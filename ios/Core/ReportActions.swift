@@ -43,13 +43,15 @@ extension Archive {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
         let remaining = jobs.filter { $0.id != id }
         let pending = try recover(id)
+        let voice = try voiceJournal(id)
         try write(remaining)
         jobs = remaining
         let retained = Set(remaining.flatMap { $0.findings.flatMap(\.requiredFiles) })
-        let files = job.findings.flatMap(\.requiredFiles) + (pending?.item.requiredFiles ?? [])
+        let files = job.findings.flatMap(\.requiredFiles) + (pending?.item.requiredFiles ?? []) + (voice?.requiredFiles ?? [])
         for file in Set(files).subtracting(retained) { try? FileManager.default.removeItem(at: photo(file)) }
         if let copy = job.signature?.copyID { try? FileManager.default.removeItem(at: signedPDF(copy)) }
         try? clearDraft(id)
+        try? FileManager.default.removeItem(at: voiceJournalURL(id))
         try? FileManager.default.removeItem(at: attemptURL(id))
     }
 

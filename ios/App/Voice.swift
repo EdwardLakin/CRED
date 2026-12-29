@@ -1,16 +1,45 @@
 import SwiftUI
+import UIKit
 import Speech
 import AVFoundation
 
 @MainActor
 final class VoiceMeter: ObservableObject {
     @Published private(set) var bars = Array(repeating: CGFloat(4), count: 19)
-    private var lastUpdate = Date.distantPast
-
     func add(_ peak: Float) {
-        guard Date().timeIntervalSince(lastUpdate) > 0.055 else { return }
-        lastUpdate = Date()
-        bars = Array(bars.dropFirst()) + [4 + 26 * min(1, CGFloat(peak) * 5)]
+        bars = Array(bars.dropFirst()) + [4 + 26 * min(1, CGFloat(peak))]
+    }
+}
+
+// The engine owns one tap. Rotate recognition requests without changing the
+// engine graph. The lock fences append/endAudio against request replacement.
+private final class VoiceInputGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var converter: HeadsetSpeechPCM?
+    private var peak: Float = 0
+    func configure(_ format: AVAudioFormat) {
+        lock.lock(); defer { lock.unlock() }
+        converter = HeadsetSpeechPCM(source: format)
+    }
+    func replace(_ next: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock(); defer { lock.unlock() }
+        request?.endAudio()
+        request = next
+    }
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        guard let request else { return }
+        if let level = HeadsetSpeechPCM.meter(buffer) { peak = max(peak, level) }
+        if let converter {
+            if let pcm = converter.convert(buffer) { request.append(pcm) }
+        } else { request.append(buffer) }
+    }
+    func takePeak() -> Float {
+        lock.lock(); defer { lock.unlock() }
+        let value = peak
+        peak = 0
+        return value
     }
 }
 
@@ -20,221 +49,382 @@ final class Voice: ObservableObject {
     @Published var partial = ""
     @Published var status = ""
     @Published private(set) var handsFree = false
+    @Published private(set) var commandActive = false
     let meter = VoiceMeter()
-    var wake = WakeWord.cred
-    private let speaker = AVSpeechSynthesizer()
-    private var silence: Task<Void, Never>?
-    private var recycle: Task<Void, Never>?
-    private var promptedUntil = Date.distantPast
-    private var initialReply: String?
-    private var handler: ((VoiceIntent) -> String?)?
+    let wake = WakeWord.cred
+    private let gate = VoiceInputGate()
+    private var engine: AVAudioEngine?
+    private var player: AVAudioPlayerNode?
     private var recognizer: SFSpeechRecognizer?
-    private let engine = AVAudioEngine()
-    private var task: SFSpeechRecognitionTask?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var token = UUID()
+    private var recognition: SFSpeechRecognitionTask?
+    private var scope: UUID?
+    private var handler: ((VoiceIntent) -> String?)?
+    private var lifetime = UUID()
+    private var cycle = UUID()
+    private var silence: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var meterTask: Task<Void, Never>?
+    private var renderTask: Task<Void, Never>?
+    private var observerTask: Task<Void, Never>?
+    private var routeTask: Task<Void, Never>?
+    private var resetTask: Task<Void, Never>?
+    private var candidate = ""
+    private var prompted = false
+    private var activated = false
+    private var ducked = false
+    private var duckUnavailable = false
     private var tapped = false
-    private var active = false
+    private var failures = 0
+    private var interruption = VoiceInterruption()
 
-    func listen(_ handle: @escaping (VoiceIntent) -> String?, reply: String? = nil) {
-        guard !recording else { return }
-        handsFree = true
-        initialReply = reply
+    // A screen can only clear its own registration; late callbacks cannot
+    // send a command to a previous inspection.
+    func setContext(_ id: UUID, _ handle: @escaping (VoiceIntent) -> String?) {
+        let changed = scope != id
+        scope = id
         handler = handle
-        start()
+        if changed && handsFree && engine?.isRunning == true { resetToWake() }
+    }
+    func clearContext(_ id: UUID) {
+        guard scope == id else { return }
+        scope = nil
+        handler = nil
+        if handsFree && engine?.isRunning == true { resetToWake() }
+    }
+    private func resetToWake() {
+        player?.stop()
+        renderTask?.cancel()
+        beginRecognition(prompt: false)
     }
 
+    func arm(reply: String? = nil) {
+        guard !recording else { return }
+        handsFree = true
+        begin(reply)
+    }
     func start() {
         guard !recording else { return }
+        handsFree = false
+        begin(nil)
+    }
+    private func begin(_ reply: String?) {
         recording = true
         partial = ""
         status = "Checking permissions…"
-        token = UUID()
-        let current = token
+        failures = 0
+        duckUnavailable = false
+        lifetime = UUID()
+        let current = lifetime
         Task {
-            let speech = await withCheckedContinuation { continuation in
+            let permission = await withCheckedContinuation { continuation in
                 SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
             }
-            guard current == token else { return }
-            guard speech == .authorized, await AVAudioApplication.requestRecordPermission() else {
-                if current == token { stop("Allow microphone and speech in Settings or type your note.") }
+            guard current == lifetime else { return }
+            // AVAudioApplication is available on CRED's iOS 17 minimum.
+            let mic = await AVAudioApplication.requestRecordPermission()
+            guard current == lifetime else { return }
+            guard permission == .authorized, mic else {
+                stop("Allow microphone and speech in Settings, then tap Resume.")
                 return
             }
-            guard current == token else { return }
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-                  recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
-                stop("On-device English speech unavailable. Type your note.")
-                return
-            }
+            recognizer = ["en-CA", "en-US"].compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }
+                .first { $0.supportsOnDeviceRecognition && $0.isAvailable }
+            guard recognizer != nil else { stop("On-device English speech unavailable. Type your note."); return }
             do {
-                try setDucking(initialReply != nil)
-                active = true
-                self.recognizer = recognizer
-                if let reply = initialReply {
-                    initialReply = nil
-                    speaker.speak(AVSpeechUtterance(string: reply))
-                    repeat {
-                        try? await Task.sleep(for: .milliseconds(250))
-                        guard current == token else { return }
-                    } while speaker.isSpeaking
-                    try setDucking(false)
-                    promptedUntil = Date().addingTimeInterval(10)
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+                try session.setActive(true)
+                activated = true
+                if let headset = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }),
+                   !session.currentRoute.inputs.contains(where: { $0.uid == headset.uid }) {
+                    try? session.setPreferredInput(headset)
+                    try? await Task.sleep(for: .milliseconds(350))
                 }
-                try listenAgain()
-            } catch { stop("Could not start the microphone. Try typing.") }
+                guard current == lifetime else { return }
+                try buildEngine()
+                observeAudio()
+                monitor()
+                if let reply, handsFree { speak(reply) }
+                else { beginRecognition(prompt: false) }
+            } catch { stop("Could not start the microphone. Tap Resume or type your note.") }
         }
     }
-
-    // Only duck other playback for speech, never for the open listening window.
-    private func setDucking(_ enabled: Bool) throws {
-        var options: AVAudioSession.CategoryOptions = [.allowBluetooth, .defaultToSpeaker, .mixWithOthers]
-        if enabled { options.insert(.duckOthers) }
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: options)
-        try session.setActive(true)
-    }
-
-    private func listenAgain() throws {
-        guard let recognizer, recording else { return }
-        token = UUID()
-        let current = token
-        let input = engine.inputNode
+    private func buildEngine() throws {
+        let next = AVAudioEngine()
+        engine = next
+        let input = next.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else {
-            stop("No microphone available.")
-            return
-        }
-        let buffer = SFSpeechAudioBufferRecognitionRequest()
-        buffer.requiresOnDeviceRecognition = true
-        buffer.shouldReportPartialResults = true
-        buffer.contextualStrings = [wake.rawValue, "Hydraulics", "Hour meter", "Add finding", "Save item",
-                                    "Add another photo", "New item", "Add note", "Take a picture"]
-        request = buffer
-        let monitor = handsFree
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] samples, _ in
-            buffer.append(samples)
-            guard monitor, let channel = samples.floatChannelData?[0] else { return }
-            var peak: Float = 0
-            for index in stride(from: 0, to: Int(samples.frameLength), by: 8) {
-                peak = max(peak, abs(channel[index]))
-            }
-            Task { @MainActor [weak self, peak] in
-                guard let self, self.token == current else { return }
-                self.meter.add(peak)
-            }
-        }
+        guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0,
+              let output = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)
+        else { throw CocoaError(.featureUnsupported) }
+        let node = AVAudioPlayerNode()
+        player = node
+        next.attach(node)
+        next.connect(node, to: next.mainMixerNode, format: output)
+        gate.configure(format)
+        let inputGate = gate
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in inputGate.append(buffer) }
         tapped = true
-        if !engine.isRunning { try engine.start() }
-        status = handsFree ? "Listening for \(wake.rawValue)…" : "Listening…"
-        task = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
+        next.prepare()
+        try next.start()
+    }
+    private func endRecognition() {
+        cycle = UUID()
+        silence?.cancel()
+        deadline?.cancel()
+        gate.replace(nil)
+        recognition?.cancel()
+        recognition = nil
+    }
+    // Like the technician app, change mixing options only for a reply. If
+    // the OS invalidates the engine, stop rather than manipulate a live tap.
+    private func restoreMusic() -> Bool {
+        guard ducked else { return true }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+            ducked = false
+            return true
+        } catch {
+            stop("Could not restore audio mixing. Tap Resume.")
+            return false
+        }
+    }
+    private func lowerMusic() -> Bool {
+        guard !duckUnavailable, !ducked else { return true }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers, .duckOthers])
+            ducked = true
+        } catch { duckUnavailable = true; return true }
+        if engine?.isRunning != true {
+            duckUnavailable = true
+            guard restoreMusic(), engine?.isRunning == true else {
+                stop("Audio route changed. Tap Resume.")
+                return false
+            }
+        }
+        return true
+    }
+    private func beginRecognition(prompt: Bool) {
+        endRecognition()
+        guard restoreMusic() else { return }
+        guard recording, let recognizer, recognizer.isAvailable, engine?.isRunning == true else {
+            stop("Microphone unavailable. Tap Resume."); return
+        }
+        candidate = ""
+        partial = ""
+        prompted = prompt
+        commandActive = prompt
+        status = handsFree ? (prompt ? "Listening for command…" : "Listening for CRED…") : "Listening…"
+        let current = cycle
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.contextualStrings = ["CRED", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
+        gate.replace(request)
+        recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
             let done = result?.isFinal == true
             let failed = error != nil
             let noSpeech = (error as NSError?)?.code == 1110
             Task { @MainActor in
-                guard let self, self.token == current else { return }
-                if self.handsFree {
-                    if failed && !noSpeech { self.stop("Voice interrupted. Tap Resume and repeat the last command."); return }
+                guard let self, self.cycle == current else { return }
+                if !self.handsFree {
                     if let words, !words.isEmpty { self.partial = words }
-                    if done || noSpeech { self.process(); return }
-                    self.silence?.cancel()
-                    self.silence = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(1550))
-                        guard !Task.isCancelled, self.token == current else { return }
-                        self.process()
+                    if failed || done { self.stop(failed && !noSpeech ? "Speech interrupted. Check the text." : "") }
+                    return
+                }
+                if failed && !noSpeech {
+                    self.failures += 1
+                    if self.failures > 2 { self.stop("Voice interrupted. Tap Resume and repeat the last command."); return }
+                    // Never execute a partial command after an unexpected error.
+                    self.endRecognition()
+                    let retry = self.cycle
+                    self.deadline = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(1))
+                        guard let self, !Task.isCancelled, self.cycle == retry else { return }
+                        self.beginRecognition(prompt: false)
                     }
-                } else {
-                    if let words, !words.isEmpty { self.partial = words }
-                    if failed || done { self.stop(failed ? "Speech interrupted. Check the text." : "") }
+                    return
+                }
+                if let words, !words.isEmpty {
+                    self.failures = 0
+                    // Idle conversation is neither shown nor retained.
+                    if VoiceIntent.parse(words, prompted: self.prompted) != nil {
+                        self.candidate = words
+                        self.partial = words
+                        self.commandActive = true
+                    } else {
+                        self.candidate = ""
+                        self.partial = ""
+                        self.commandActive = self.prompted
+                    }
+                }
+                if done || noSpeech { self.process(); return }
+                self.silence?.cancel()
+                guard !self.candidate.isEmpty else { return }
+                self.silence = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1800))
+                    guard let self, !Task.isCancelled, self.cycle == current else { return }
+                    self.process()
                 }
             }
         }
         if handsFree {
-            recycle = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(48))
-                guard !Task.isCancelled, let self, self.token == current, self.partial.isEmpty else { return }
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(prompt ? 12 : 40))
+                guard let self, !Task.isCancelled, self.cycle == current else { return }
                 self.process()
             }
         }
     }
-
     private func process() {
-        let intent = VoiceIntent.parse(partial, prompted: Date() < promptedUntil, wake: wake)
+        let intent = VoiceIntent.parse(candidate, prompted: prompted)
+        endRecognition()
         partial = ""
-        promptedUntil = .distantPast
-        token = UUID()
-        let current = token
-        silence?.cancel()
-        recycle?.cancel()
-        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
-        request?.endAudio()
-        task?.cancel()
-        task = nil
-        request = nil
-        if intent == .stop { stop("Voice off"); return }
-        let reply = intent.flatMap { handler?($0) }
+        candidate = ""
         guard handsFree else { return }
-        if let reply {
-            status = reply
-            engine.stop()
-            do { try setDucking(true) }
-            catch { stop("Audio route changed. Tap Resume."); return }
-            speaker.speak(AVSpeechUtterance(string: reply))
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            repeat {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard self.token == current else { return }
-            } while self.speaker.isSpeaking
+        guard let intent else { beginRecognition(prompt: false); return }
+        if intent == .stop { stop("Voice paused"); return }
+        let reply = handler?(intent) ?? (scope == nil ? "Open an inspection to capture items." : nil)
+        guard handsFree else { return }
+        if let reply { speak(reply) }
+        else { beginRecognition(prompt: false) }
+    }
+    private func speak(_ reply: String) {
+        endRecognition()
+        commandActive = true
+        status = reply
+        let current = cycle
+        renderTask?.cancel()
+        renderTask = Task { [weak self] in
             do {
-                if reply != nil {
-                    try self.setDucking(false)
-                    self.promptedUntil = Date().addingTimeInterval(10)
+                let samples = try await VoiceARenderer.shared.render(String(reply.prefix(220)))
+                guard let self, !Task.isCancelled, self.cycle == current, let player = self.player,
+                      self.engine?.isRunning == true,
+                      let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+                      let channel = buffer.floatChannelData?[0] else { return }
+                buffer.frameLength = AVAudioFrameCount(samples.count)
+                samples.withUnsafeBufferPointer { source in
+                    if let base = source.baseAddress { channel.update(from: base, count: samples.count) }
                 }
-                try self.listenAgain()
-            } catch { self.stop("Voice interrupted. Tap Resume.") }
+                guard self.lowerMusic(), self.cycle == current else { return }
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.cycle == current else { return }
+                        self.beginRecognition(prompt: true)
+                    }
+                }
+                player.play()
+            } catch {
+                guard let self, self.cycle == current, !Task.isCancelled else { return }
+                // Do not silently switch to the old robotic voice.
+                self.beginRecognition(prompt: true)
+                self.status = "Voice A unavailable. " + reply
+            }
+        }
+        // Bound model initialization and playback; never leave the mic gated forever.
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(25))
+            guard let self, !Task.isCancelled, self.cycle == current else { return }
+            self.renderTask?.cancel()
+            self.player?.stop()
+            self.beginRecognition(prompt: false)
         }
     }
-
+    private func monitor() {
+        meterTask?.cancel()
+        meterTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, !Task.isCancelled else { return }
+                if self.engine?.isRunning != true {
+                    self.stop("Audio route changed. Tap Resume.")
+                    return
+                }
+                if self.handsFree && UIApplication.shared.applicationState == .active {
+                    self.meter.add(self.gate.takePeak())
+                }
+            }
+        }
+    }
+    private func observeAudio() {
+        observerTask?.cancel()
+        routeTask?.cancel()
+        resetTask?.cancel()
+        routeTask = Task { [weak self] in
+            for await event in NotificationCenter.default.notifications(named: AVAudioSession.routeChangeNotification) {
+                guard let self, !Task.isCancelled,
+                      let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { continue }
+                self.stop("Audio device disconnected. Tap Resume when ready.")
+            }
+        }
+        resetTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: AVAudioSession.mediaServicesWereResetNotification) {
+                guard let self, !Task.isCancelled else { return }
+                self.stop("Audio services restarted. Tap Resume.")
+            }
+        }
+        observerTask = Task { [weak self] in
+            for await event in NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification) {
+                guard let self, !Task.isCancelled,
+                      let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { continue }
+                if type == .began {
+                    let resume = self.handsFree
+                    self.stop("Voice paused during audio interruption.", preserveObserver: true)
+                    self.interruption.begin(listening: resume)
+                } else {
+                    let options = AVAudioSession.InterruptionOptions(rawValue: event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                    if self.interruption.end(allowed: options.contains(.shouldResume)) { self.arm() }
+                }
+            }
+        }
+    }
     func finish() {
-        guard tapped else { stop(); return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        tapped = false
-        request?.endAudio()
+        guard !handsFree, recording, recognition != nil else { stop(); return }
+        gate.replace(nil)
         status = "Finishing transcript…"
-        let current = token
-        Task {
+        let current = cycle
+        deadline?.cancel()
+        deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            if current == token { stop("Check the last words before applying.") }
+            guard let self, !Task.isCancelled, self.cycle == current else { return }
+            self.stop("Check the last words before applying.")
         }
     }
-
-    func stop(_ message: String = "") {
-        token = UUID()
-        silence?.cancel()
-        recycle?.cancel()
-        speaker.stopSpeaking(at: .immediate)
-        if handsFree { partial = "" }
-        initialReply = nil
-        handsFree = false
-        promptedUntil = .distantPast
-        handler = nil
+    func stop(_ message: String = "", preserveObserver: Bool = false) {
+        lifetime = UUID()
+        endRecognition()
+        renderTask?.cancel()
+        meterTask?.cancel()
+        routeTask?.cancel()
+        resetTask?.cancel()
+        if !preserveObserver { observerTask?.cancel(); interruption.cancel() }
+        player?.stop()
+        engine?.stop()
+        if tapped { engine?.inputNode.removeTap(onBus: 0); tapped = false }
+        player = nil
+        engine = nil
         recognizer = nil
-        if engine.isRunning { engine.stop() }
-        if tapped {
-            engine.inputNode.removeTap(onBus: 0)
-            tapped = false
-        }
-        request?.endAudio()
-        task?.cancel()
-        task = nil
-        request = nil
-        if active {
+        if activated {
+            if ducked {
+                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                    options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+            }
+            ducked = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            active = false
+            activated = false
         }
+        if handsFree { partial = "" }
+        candidate = ""
+        prompted = false
+        handsFree = false
+        commandActive = false
         recording = false
         status = message
     }

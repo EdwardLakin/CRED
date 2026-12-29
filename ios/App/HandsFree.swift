@@ -15,8 +15,45 @@ struct HandsFreeCapture: View {
 
     private var listening: Bool { voice.handsFree && voice.status.hasPrefix("Listening") }
     private var canSave: Bool {
-        guard let draft, draft.hasEvidence, !pendingUnlock, !cameraBusy, voice.partial.isEmpty else { return false }
+        guard let draft, draft.hasEvidence, !cameraBusy, voice.partial.isEmpty else { return false }
         return !job.needsPhoto || !draft.photoIDs.isEmpty
+    }
+
+    private var capturedItems: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Captured items").font(.title2.bold())
+                Text(String(job.findings.count)).font(.subheadline.bold())
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Color.credBlue.opacity(0.08), in: Capsule())
+            }
+            if job.findings.isEmpty {
+                Text("Saved items will appear here as you capture them.").font(.subheadline).foregroundStyle(Color.credMuted)
+            }
+            ForEach(Array(job.findings.reversed())) { item in
+                Divider()
+                HStack(alignment: .top, spacing: 12) {
+                    if let first = item.photoIDs.first, let image = photoPreview(archive, item.displayed(first), size: 180) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        Image(systemName: "note.text").foregroundStyle(Color.credBlue)
+                            .frame(width: 58, height: 48).background(Color.credBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.displayTitle).font(.headline)
+                        if !item.note.isEmpty, item.note != item.displayTitle {
+                            Text(item.note).font(.subheadline).lineLimit(3)
+                        }
+                        Text(item.countLabel + (item.severity.map { " · " + $0.rawValue.capitalized } ?? ""))
+                            .font(.caption).foregroundStyle(Color.credMuted)
+                    }
+                    Spacer()
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        .accessibilityLabel("Saved")
+                }
+            }
+        }.reportCard()
     }
 
     private var preview: some View {
@@ -63,12 +100,12 @@ struct HandsFreeCapture: View {
                         Spacer()
                         HStack(spacing: 5) {
                             Circle().frame(width: 9, height: 9)
-                            Text(listening ? "Listening" : (voice.handsFree ? "Active" : "Paused"))
+                            Text(listening ? (voice.commandActive ? "Command" : "Listening") : (voice.handsFree ? "Active" : "Paused"))
                         }.font(.subheadline.bold()).foregroundStyle(listening ? Color.green : Color.credMuted)
                     }
                     Text(job.asset).font(.title3).padding(.top, -10)
                     preview
-                    if pendingUnlock { Text("Unlock to save this draft.").foregroundStyle(.orange) }
+                    if pendingUnlock { Text("Saved on this device. Report updates when unlocked.").foregroundStyle(.orange) }
                     if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                     if !listening && !voice.status.isEmpty { Text(voice.status).font(.footnote) }
                     AdaptiveRow {
@@ -80,6 +117,7 @@ struct HandsFreeCapture: View {
                                 .frame(maxWidth: .infinity).reportCard()
                         }
                     }.font(.headline).foregroundStyle(Color.credBlue)
+                    capturedItems
                 }.padding(16)
             }
             Button(action: save) { ActionFace(label: "Save item", icon: "checkmark") }
