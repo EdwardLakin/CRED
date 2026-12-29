@@ -108,3 +108,21 @@ test('check actual PNG and preserve logo bytes',async()=>{
   assert.equal((await call({revision,value})).status,200)
   assert.equal((await call()).value.business.logo,value.business.logo)
 })
+
+test('report designs round-trip, survive legacy clients and reject invalid layouts',async()=>{
+  const {call}=fixture()
+  const initial=await call()
+  const design={theme:'Modern',accent:'#145BFF',layout:'Featured',columns:2,fullWidth:true,
+    timestamps:true,markup:true,header:'Rental',footer:'Northline',pageNumbers:true,signatureLeft:true}
+  const designs={default:design,[randomUUID()]:{...design,theme:'Minimal'}}
+  const saved=await call({revision:initial.revision,value:{...initial.value,designs}})
+  assert.equal(saved.status,200)
+  assert.deepEqual((await call()).value.designs,designs)
+  const legacy=await call({revision:saved.revision,value:initial.value})
+  assert.deepEqual(legacy.value.designs,designs)
+  for(const invalid of [{columns:0},{layout:'bad'},{accent:'red'},{signature:'private'}]){
+    const res=await call({revision:legacy.revision,value:{...legacy.value,designs:{default:{...design,...invalid}}}})
+    assert.equal(res.status,422)
+  }
+  assert.deepEqual((await call({revision:legacy.revision,value:{...legacy.value,designs:{}}})).value.designs,{})
+})
