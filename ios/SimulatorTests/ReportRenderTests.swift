@@ -153,6 +153,6 @@ extension ReportRenderTests {
         job.profile?.compact = true
         XCTAssertLessThan(try document(job).pageCount, after.pageCount)
         try FileManager.default.removeItem(at: archive.photo(photo))
-        XCTAssertThrowsError(try document(job))
+        XCTAssertThrowsError(try Report.render(job, draft: true, archive: archive))
     }
 }
