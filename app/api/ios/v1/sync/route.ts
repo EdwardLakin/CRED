@@ -51,17 +51,27 @@ export async function POST(request: Request) {
     const owned = () => db.from('documentation_sessions')
       .select('id,title,customer_name,created_at,updated_at,status,review_status,offline_client_id,workflow_template_id')
       .eq('organization_id', org).eq('created_by', profile.id).is('deleted_at', null).is('archived_at', null)
+    // Capture edits do not necessarily touch the parent session timestamp.
+    const index = () => db.from('documentation_sessions')
+      .select('id,title,updated_at,status,review_status,documentation_items!documentation_items_session_scope_fkey(id,updated_at,deleted_at),capture_items!capture_items_documentation_session_id_fkey(id,updated_at,deleted_at)')
+      .eq('organization_id',org).eq('created_by',profile.id).is('deleted_at',null).is('archived_at',null)
+    type Stamp = {id:string;updated_at:string|null;deleted_at:string|null}
+    const version = (row: {updated_at:string|null;status:string;review_status:string;documentation_items:Stamp[];capture_items:Stamp[]}) => {
+      const stamps = (items: Stamp[]) => items.map(i => [i.id,i.updated_at,i.deleted_at]).sort()
+      return createHash('sha256').update(JSON.stringify([row.updated_at,row.status,row.review_status,
+        stamps(row.documentation_items),stamps(row.capture_items)])).digest('hex')
+    }
     if (b.op === 'finals') {
-      const {data,error} = await owned().or('review_status.eq.ready_for_delivery,status.eq.finalized')
+      const {data,error} = await index().or('review_status.eq.ready_for_delivery,status.eq.finalized')
         .order('created_at',{ascending:false}).limit(100)
       if (error) return unavailable()
-      return reply({sessions:data.map(s=>({id:s.id,title:s.title,version:s.updated_at}))})
+      return reply({sessions:data.map(s=>({id:s.id,title:s.title,version:version(s)}))})
     }
     if (b.op === 'list') {
-      const { data, error } = await owned().eq('status','capturing').eq('review_status','draft')
+      const { data, error } = await index().eq('status','capturing').eq('review_status','draft')
         .is('workflow_template_id', null).order('created_at',{ ascending:false }).limit(100)
       if (error) return unavailable()
-      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title, version:s.updated_at })) })
+      return reply({ sessions: data.map(s => ({ id:s.id, title:s.title, version:version(s) })) })
     }
     const sid = b.session
     if (!sid) return fail('Missing session.',400)
@@ -71,7 +81,9 @@ export async function POST(request: Request) {
     if (b.op === 'delete') {
       // A retry after a lost response or a never-uploaded device draft is a no-op.
       if (!found.data) return reply({deleted:true})
-      if (!found.data.updated_at || (b.version && b.version !== found.data.updated_at)) return conflict()
+      const current = await index().eq('id',sid).maybeSingle()
+      if (current.error) return unavailable()
+      if (!current.data || !found.data.updated_at || b.version !== version(current.data)) return conflict()
       const now = new Date().toISOString()
       const result = await createAdminClient().from('documentation_sessions')
         .update({deleted_at:now, updated_at:now}).eq('id',sid)
