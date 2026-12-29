@@ -3,6 +3,30 @@ import XCTest
 @testable import InspectionCore
 
 final class WorkspaceIndexTests: XCTestCase {
+    func testTwoEmptyWebDraftsDownloadAndReopenIndependently() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = Archive(directory: directory)
+        let drafts = ["03:37", "03:32"].map { SessionChoice(id: UUID(), title: $0) }
+        var jobs = [Inspection]()
+        for (index, draft) in drafts.enumerated() {
+            let remote = WebSnapshot(id: draft.id, title: draft.title, customer: "", date: 1, items: [])
+            let seed = Inspection(id: draft.id, asset: draft.title, customer: "", inspector: "")
+            let saved = try seed.accepting(remote)
+            XCTAssertFalse(saved.needsSync)
+            try archive.applyVerified(saved, replacing: nil, jobs: &jobs)
+            jobs = try archive.load()
+            let remaining = InspectionFilter.all.webRows(drafts: drafts, approved: [],
+                saved: Set(jobs.map(\.id)), query: "")
+            XCTAssertEqual(remaining.map(\.id), drafts.dropFirst(index + 1).map(\.id))
+        }
+        XCTAssertEqual(jobs.map(\.id), drafts.map(\.id))
+        XCTAssertTrue(jobs.allSatisfy { $0.findings.isEmpty })
+        jobs[0].save(Finding(note: "First note"))
+        XCTAssertTrue(jobs[0].needsSync)
+        XCTAssertFalse(jobs[1].needsSync)
+    }
+
     func testFirstConnectionAndFilters() {
         let a = SessionChoice(id: UUID(), title: "Roof")
         let b = SessionChoice(id: UUID(), title: "Shop")

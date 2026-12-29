@@ -54,7 +54,8 @@ struct Dashboard: View {
     @State private var localJobs: [Inspection] = []
     @State private var localPreferences = Preferences()
     @State private var localError = ""
-    @State private var opening: UUID?
+    @State private var opening: SessionChoice?
+    @State private var openTask: Task<Void, Never>?
     @State private var preview: PDFDocument?
     @State private var openError = ""
     @State private var jobs: [Inspection] = []
@@ -133,6 +134,19 @@ struct Dashboard: View {
                 }.bottomBar().disabled(!ready).opacity(ready ? 1 : 0.45)
             }.homeStyle()
                 .disabled(opening != nil)
+                .overlay {
+                    if let opening {
+                        VStack(spacing: 12) {
+                            ProgressView("Opening inspection…")
+                            Text(opening.title).font(.subheadline).lineLimit(2)
+                            Button("Cancel") {
+                                openTask?.cancel()
+                                openTask = nil
+                                self.opening = nil
+                            }.buttonStyle(.bordered)
+                        }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                }
                 .reportPreview($preview)
                 .settingsError($openError)
                 .navigationDestination(for: DashboardRoute.self) { route in
@@ -215,15 +229,29 @@ struct Dashboard: View {
 
     private func openWeb(_ row: SessionChoice, approved: Bool) {
         guard let account, opening == nil, !sync.running else { return }
-        opening = row.id
-        Task { @MainActor in
-            defer { opening = nil }
+        if !approved && jobs.contains(where: { $0.id == row.id }) {
+            path.append(.workspace(row.id))
+            return
+        }
+        opening = row
+        openTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    opening = nil
+                    openTask = nil
+                }
+            }
             if approved {
-                do { preview = try await WorkspaceAPI(account).webReport(row.id) }
-                catch { openError = error.localizedDescription }
+                do {
+                    let pdf = try await WorkspaceAPI(account).webReport(row.id)
+                    if !Task.isCancelled { preview = pdf }
+                } catch {
+                    if !Task.isCancelled { openError = error.localizedDescription }
+                }
             } else {
                 let saved = await sync.sync(account: account, archive: archive, jobs: $jobs,
                     canApply: { path.isEmpty && !settings && phase == .active }, importing: row.id)
+                guard !Task.isCancelled else { return }
                 if saved && jobs.contains(where: { $0.id == row.id }) {
                     sync.refresh.invalidate()
                     path.append(.workspace(row.id))
@@ -245,10 +273,9 @@ struct Dashboard: View {
                         .font(.subheadline).foregroundStyle(Color.credMuted)
                 }
                 Spacer()
-                if opening == row.id { ProgressView() }
-                else { Image(systemName: "chevron.right").foregroundStyle(Color.credMuted) }
+                Image(systemName: "chevron.right").foregroundStyle(Color.credMuted)
             }.reportCard().contentShape(Rectangle())
-        }.disabled(sync.running)
+        }
     }
 
     private var recent: some View {
@@ -276,9 +303,11 @@ struct Dashboard: View {
                     InspectionCard(job: job, state: account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil))
                 }
             }
-            ForEach(remote) { row in
-                webCard(row, approved: sync.reports.contains { $0.id == row.id })
-            }
+            VStack(spacing: 9) {
+                ForEach(remote) { row in
+                    webCard(row, approved: sync.reports.contains { $0.id == row.id })
+                }
+            }.disabled(sync.running)
             if !localError.isEmpty { Text(localError).foregroundStyle(.red) }
             if !local.isEmpty {
                 Text("On this iPhone").font(.title2.bold()).padding(.top, 10).accessibilityAddTraits(.isHeader)
