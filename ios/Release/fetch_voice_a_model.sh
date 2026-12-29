@@ -7,7 +7,10 @@ output=Generated/VoiceAModel
 mkdir -p "$output"
 curl -fLsS --retry 3 --connect-timeout 15 --max-time 300 \
   "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$archive"
-printf '%s  %s\n' '60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4' "$archive" | shasum -a 256 -c -
+# Official release asset 946910198 (2026-12-26). Its README confirms speaker
+# IDs 0 through 52 remain unchanged, including Voice A (af_heart, ID 3).
+# Verify the published SHA-256 against the independently retrieved archive.
+printf '%s  %s\n' '554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c' "$archive" | shasum -a 256 -c -
 python3 - "$archive" "$output" "$model" <<'PYTHON'
 from pathlib import Path
 import shutil
