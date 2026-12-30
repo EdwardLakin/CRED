@@ -159,3 +159,16 @@ test('Postgres ledger enforces three distinct finalizations atomically, preserve
     await db.close()
   }
 })
+
+test('preview and Pro allow a fourth report while free accounts retain a zero balance', () => {
+  const now = new Date('2026-12-30T00:00:00Z')
+  for (const preview of [true, false]) {
+    for (const used of [0,1,2,3]) {
+      const usage = entitlement.summarizeIndividualEntitlement(used,null,now,preview)
+      assert.equal(usage.freeReportsRemaining,3-used)
+      assert.equal(usage.canFinalizeNewReport,preview || used<3)
+      assert.equal(usage.preview,preview)
+    }
+  }
+  assert.equal(entitlement.summarizeIndividualEntitlement(3,'2027-01-01T00:00:00Z',now).canFinalizeNewReport,true)
+})

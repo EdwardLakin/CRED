@@ -1,4 +1,4 @@
-import { summarizeIndividualEntitlement } from '@/features/billing/individual-entitlement'
+import { reportUsage } from '@/features/billing/report-usage'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -22,11 +22,7 @@ async function saveProfile(data:FormData) {
 
 export default async function MyProfile({searchParams}:{searchParams:Promise<{saved?:string;error?:string}>}){
   const {profile,supabase}=await requireSessionWorkspace()
-  const usage = profile.personal ? await supabase.from('individual_report_completions')
-    .select('report_id', { count: 'exact', head: true })
-    .eq('owner_user_id', profile.user_id).eq('kind','free') : null
-  const allowance = profile.personal && usage && !usage.error && usage.count !== null
-    ? summarizeIndividualEntitlement(usage.count,profile.personal.pro_access_until) : null
+  const allowance = await reportUsage(supabase,profile)
   const status=await searchParams
   const fields=[
     ['name','Full name',profile.full_name],['role','Report title or role',profile.inspector_role_or_title],
@@ -43,6 +39,7 @@ export default async function MyProfile({searchParams}:{searchParams:Promise<{sa
           <p>{allowance.freeReportsUsed} of {allowance.freeReportLimit} free reports completed</p>
           <progress aria-label="Free reports used" value={allowance.freeReportsUsed} max={allowance.freeReportLimit} />
           <p className="muted">Drafts are free. Offline completions appear after sync. Your allowance never resets.</p>
+          <Link href="/dashboard/upgrade">View CRED Pro</Link>
           {profile.personal.preview && <p>During preview you can keep completing reports after your third.</p>}
         </>}
     </section>}

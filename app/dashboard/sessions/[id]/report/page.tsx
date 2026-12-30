@@ -1,3 +1,4 @@
+import { ReportUsage } from '@/features/billing/ReportUsage'
 import { InspectionAssets } from "@/features/ios/InspectionAssets";
 import { headers } from "next/headers";
 import Link from "next/link";
@@ -547,6 +548,7 @@ export default async function SessionReportPreviewPage({
         <InspectionAssets key={session.id} session={session.id} userID={profile.user_id} organizationID={profile.organization_id} />
       )}
       <div className="report-alert-stack">
+      {(status.reviewed || status.approved_draft) && <ReportUsage workspace={{ supabase, profile }} completed />}
         {status.error ? <p className="error">{status.error}</p> : null}
         {status.emailed ? <p className="success">Report email sent.</p> : null}
         {status.shared ? (
