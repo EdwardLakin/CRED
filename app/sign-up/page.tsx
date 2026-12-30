@@ -12,7 +12,7 @@ interface SignUpPageProps {
 
 export default async function SignUpPage({ searchParams }: SignUpPageProps) {
   const { error, plan: planValue } = await searchParams
-  const plan = parseBillingPlan(planValue)
+  const plan = process.env.CRED_PERSONAL_PREVIEW === 'true' ? null : parseBillingPlan(planValue)
 
   return (
     <main className="centered-page">

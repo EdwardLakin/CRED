@@ -103,6 +103,7 @@ function getInviteRole(formData: FormData) {
 
 export async function inviteTeamMember(formData: FormData) {
   const { supabase, profile } = await requireSessionWorkspace()
+  if (profile.personal) redirect('/dashboard/profile')
   requireTeamManager(profile.role)
   const email = getString(formData, 'email')?.toLowerCase()
   if (!email) redirect(`/dashboard/settings?error=${encodeURIComponent('Enter an email address to invite.')}`)
@@ -119,6 +120,7 @@ export async function inviteTeamMember(formData: FormData) {
 
 export async function resendTeamInvite(formData: FormData) {
   const { supabase, profile } = await requireSessionWorkspace()
+  if (profile.personal) redirect('/dashboard/profile')
   requireTeamManager(profile.role)
   const inviteId = getString(formData, 'invite_id')
   if (!inviteId) redirect('/dashboard/settings')
@@ -130,6 +132,7 @@ export async function resendTeamInvite(formData: FormData) {
 
 export async function removeTeamMember(formData: FormData) {
   const { supabase, profile } = await requireSessionWorkspace()
+  if (profile.personal) redirect('/dashboard/profile')
   requireTeamManager(profile.role)
   const inviteId = getString(formData, 'invite_id')
   const profileId = getString(formData, 'profile_id')

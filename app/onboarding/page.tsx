@@ -25,7 +25,8 @@ interface OnboardingPageProps {
 
 export default async function OnboardingPage({ searchParams }: OnboardingPageProps) {
   const { error, plan: planValue } = await searchParams
-  const plan = parseBillingPlan(planValue)
+  const personal = process.env.CRED_PERSONAL_PREVIEW === 'true'
+  const plan = personal ? null : parseBillingPlan(planValue)
 
   await requireUser()
   const profile = await getCurrentProfile()
@@ -42,16 +43,17 @@ export default async function OnboardingPage({ searchParams }: OnboardingPagePro
         </div>
         <div className="stack">
           <div>
-            <h1>Set up your workspace</h1>
-            <p className="muted">Tell us who you are and what kind of documentation your team creates.</p>
+            <h1>{personal ? 'Your inspector profile' : 'Set up your workspace'}</h1>
+            <p className="muted">{personal ? 'Enter the name you want on reports. Your first three completed reports are free, with no time limit.' : 'Tell us who you are and what kind of documentation your team creates.'}</p>
           </div>
           {error ? <p className="error">{error}</p> : null}
           <form action={completeOnboarding} className="form-stack">
             {plan ? <input type="hidden" name="plan" value={plan} /> : null}
             <div className="field-stack">
               <Label htmlFor="fullName">Full name</Label>
-              <Input id="fullName" name="fullName" autoComplete="name" required />
+              <Input id="fullName" name="fullName" autoComplete="name" maxLength={personal ? 120 : undefined} required />
             </div>
+            {!personal && <>
             <div className="field-stack">
               <Label htmlFor="companyName">Company name</Label>
               <Input id="companyName" name="companyName" autoComplete="organization" required />
@@ -69,6 +71,7 @@ export default async function OnboardingPage({ searchParams }: OnboardingPagePro
                 ))}
               </select>
             </div>
+            </>}
             <Button type="submit">Finish setup</Button>
           </form>
         </div>

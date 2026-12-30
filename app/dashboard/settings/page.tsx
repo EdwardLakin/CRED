@@ -16,7 +16,7 @@ export default async function SettingsPage() {
   const canManageInternalTools = hasInternalAdminAccess(profile)
   const canManageWorkspace = canUseWorkspaceAdmin(profile)
   const settingsSaved = false
-  const showTeamMembers = canManageWorkspace
+  const showTeamMembers = canManageWorkspace && !profile.personal
   const allowedSeats = getEffectiveSeatLimit(organization)
   const currentSeats = showTeamMembers ? await getCurrentSeatCount(supabase, profile.organization_id) : 1
   const remainingSeats = getRemainingSeats(currentSeats, organization)
@@ -121,7 +121,7 @@ export default async function SettingsPage() {
       <section className="settings-link-grid settings-secondary-grid" aria-label="Workspace tools">
         {canManageInternalTools ? <Link href="/dashboard/templates" className="card settings-link-card touch-target"><span className="eyebrow">Workspace</span><h2>Report context library</h2><p className="muted">Reusable report context for workspace leads. Normal capture work does not require setup.</p></Link> : null}
         {canManageWorkspace ? <Link href="/dashboard/settings/archived-sessions" className="card settings-link-card touch-target"><span className="eyebrow">Workspace</span><h2>Archived sessions</h2><p className="muted">Search, restore, or safely delete archived workspace sessions.</p></Link> : null}
-        {canManageWorkspace ? <Link href="/dashboard/billing" className="card settings-link-card touch-target"><span className="eyebrow">Workspace</span><h2>Plan and usage</h2><p className="muted">Review billing status, usage, storage, report sends, and checkout access.</p></Link> : null}
+        {profile.personal ? <Link href="/dashboard/profile" className="card settings-link-card touch-target"><h2>My profile</h2><p className="muted">View your plan and completed reports.</p></Link> : canManageWorkspace ? <Link href="/dashboard/billing" className="card settings-link-card touch-target"><span className="eyebrow">Workspace</span><h2>Plan and usage</h2><p className="muted">Review billing status, usage, storage, report sends, and checkout access.</p></Link> : null}
       </section>
     </main>
   )

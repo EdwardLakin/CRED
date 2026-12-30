@@ -18,6 +18,7 @@ export default async function BillingPage({ searchParams }: BillingPageProps) {
   const params = await searchParams
   const checkoutPlan = parseBillingPlan(params.checkout) ?? undefined
   const { supabase, profile } = await requireSessionWorkspace()
+  if (profile.personal) redirect('/dashboard/profile')
   if (!canUseWorkspaceAdmin(profile)) redirect('/dashboard')
   const billingAccess = getOrganizationBillingAccess(profile.organization)
   const billingPlan = parseBillingPlan(billingAccess.plan) ?? 'individual'

@@ -23,7 +23,8 @@ export interface CurrentProfile extends ProfileRow {
     | 'included_seats'
     | 'additional_seats'
     | 'seat_packs'
-  >
+  > & { personalPreview?: boolean }
+  personal?: { preview: boolean; pro_access_until: string | null } | null
   company_profile: Pick<CompanyProfileRow, 'company_name' | 'facility_name' | 'facility_number' | 'facility_address_line_1' | 'facility_address_line_2' | 'facility_city' | 'facility_region' | 'facility_postal_code' | 'facility_country' | 'facility_phone' | 'facility_email' | 'permit_number' | 'certification_number'> | null
 }
 
@@ -64,6 +65,18 @@ export async function getCurrentProfile(): Promise<CurrentProfile | null> {
     return null
   }
 
+  const { data: personal, error: accountError } = await supabase
+    .from('individual_report_accounts')
+    .select('preview, pro_access_until')
+    .eq('owner_user_id', user.id)
+    .eq('organization_id', profile.organization_id)
+    .maybeSingle()
+  // Allow legacy deployments before both migrations have landed.
+  if (accountError && (process.env.CRED_PERSONAL_PREVIEW === 'true' ||
+    !['PGRST205', '42P01', '42703'].includes(accountError.code))) {
+    throw new Error('Could not verify account status')
+  }
+
   const { data: companyProfile } = await supabase
     .from('company_profiles')
     .select('company_name, facility_name, facility_number, facility_address_line_1, facility_address_line_2, facility_city, facility_region, facility_postal_code, facility_country, facility_phone, facility_email, permit_number, certification_number')
@@ -85,7 +98,8 @@ export async function getCurrentProfile(): Promise<CurrentProfile | null> {
     default_signature_path: profile.default_signature_path,
     use_default_signature: profile.use_default_signature,
     theme_preference: profile.theme_preference,
-    organization,
+    organization: { ...organization, personalPreview: personal?.preview === true },
+    personal,
     company_profile: companyProfile,
   }
 }

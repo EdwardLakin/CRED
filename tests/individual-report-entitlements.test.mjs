@@ -57,6 +57,30 @@ test('Postgres ledger enforces three distinct finalizations atomically, preserve
       grant select, insert on public.ios_signed_reports to service_role;
     `)
     await db.exec(migration)
+    await db.exec(readFileSync('supabase/migrations/20261230180000_personal_preview.sql','utf8'))
+    await db.exec(`
+      alter table organizations alter column id set default gen_random_uuid(),
+        add name text, add industry text, add plan text, add subscription_status text, add trial_ends_at timestamptz;
+      create table profiles(user_id uuid unique,organization_id uuid,full_name text,role text);
+      create table company_profiles(organization_id uuid unique,company_name text);
+    `)
+    const previewUser = randomUUID()
+    await db.query('insert into auth.users values ($1)', [previewUser])
+    const enroll = () => db.query("select start_personal_preview($1,'Alex') as id", [previewUser])
+    await db.exec('set role authenticated')
+    await assert.rejects(enroll(), /permission denied/)
+    await db.exec('set role service_role')
+    const previewOrg = (await enroll()).rows[0].id
+    assert.equal((await enroll()).rows[0].id, previewOrg)
+    await db.exec('reset role')
+    for (let i=0; i<4; i++) {
+      const report = randomUUID()
+      await db.query('insert into documentation_sessions(id,organization_id) values ($1,$2)',[report,previewOrg])
+      await db.query('insert into ios_signed_reports values ($1,$2,$3)',[randomUUID(),previewOrg,report])
+      await db.query("update documentation_sessions set review_status='ready_for_delivery' where id=$1",[report])
+    }
+    assert.equal((await db.query('select * from individual_report_completions where owner_user_id=$1',[previewUser])).rows.length,3)
+    await db.query('delete from auth.users where id=$1',[previewUser])
     const [owner,other,org,otherOrg,legacyOrg] = Array.from({length:5},()=>randomUUID())
     await db.query('insert into auth.users values ($1),($2)',[owner,other])
     await db.query('insert into organizations values ($1),($2),($3)',[org,otherOrg,legacyOrg])

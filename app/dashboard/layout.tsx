@@ -9,6 +9,7 @@ import { DashboardNavigation } from './DashboardNavigation'
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const profile = await requireProfile()
   const navigationDestinations = getDashboardNavigationDestinations(profile)
+    .filter(item => !profile.personal || item.href !== '/dashboard/billing')
 
   return (
     <div className="dashboard-frame">

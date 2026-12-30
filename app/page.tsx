@@ -69,6 +69,7 @@ const useCasesByTier = [
   ['Investigation use cases', ['legal documentation packages', 'insurance investigations', 'dispute documentation', 'forensic case files', 'expert-witness documentation', 'connection and chronology analysis']],
 ] as const
 
+const personal = process.env.CRED_PERSONAL_PREVIEW === 'true'
 const faqs = [
   ['What is the difference between Essentials, Professional, and Investigation?', 'Essentials is a complete documentation product for capture, report review, approval, and export. Professional adds Advanced Review, timelines, observations, suggestions, and additional outputs. Investigation adds entities, connections, source linking, and investigation outputs.'],
   ['Can I add more users?', 'Yes. Each plan includes a seat allowance, and additional seats are available for teams that need more active workspace members.'],
@@ -134,14 +135,14 @@ export default async function HomePage() {
           <div className="workflow-pills" aria-label="CRED workflow"><span>Capture</span><span>Review</span><span>Approve</span><span>Export</span></div>
           <p className="hero-copy-guardrail">CRED organizes user-provided material. It does not diagnose, certify findings automatically, or replace your team’s review, recommendations, and sign-off.</p>
           <div className="landing-hero-actions">{isAuthenticated ? (
-              <a href="/dashboard?checkout=individual" className="button button-primary">
+              <a href={personal ? '/dashboard' : '/dashboard?checkout=individual'} className="button button-primary">
                 Open CRED
               </a>
             ) : (
-              <Link href="/sign-up?plan=individual" className="button button-primary">
-                Start with Essentials
+              <Link href={personal ? '/sign-up' : '/sign-up?plan=individual'} className="button button-primary">
+                {personal ? 'Start free' : 'Start with Essentials'}
               </Link>
-            )}<a href="#pricing" className="button button-secondary">Compare plans</a></div>
+            )}<a href="#pricing" className="button button-secondary">{personal ? 'How it works' : 'Compare plans'}</a></div>
         </div>
         <div className="hero-product-card transformation-card" aria-label="Items to report transformation preview">
           <div className="mock-phone-header"><span /><strong>Capture → Report</strong><em>Human review</em></div>
@@ -160,8 +161,14 @@ export default async function HomePage() {
 
       <section className="landing-section" id="use-cases"><div className="section-kicker">Use cases</div><h2>Use the tier that matches the work.</h2><div className="use-case-tier-grid">{useCasesByTier.map(([title, cases]) => <article className="landing-card" key={title}><h3>{title}</h3><div className="use-case-list">{cases.map((useCase) => <div className="use-case-pill" key={useCase}>✓ {useCase}</div>)}</div></article>)}</div></section>
 
-      <section className="landing-section split-section workspace-section"><div><div className="section-kicker">Workspaces, teams, shops, and offices</div><h2>One workspace for each team, shop, office, or location.</h2><p className="section-copy">A workspace keeps its users, sessions, reports, and items scoped together. Shops or companies with multiple locations can use separate workspaces, and legal or investigation firms can separate teams, offices, or matters according to the supported organization model.</p></div><div className="workspace-card"><strong>Workspace controls</strong><p>Owners and admins manage users and billing. Seat limits apply to active workspace members. Additional users can be added beyond the included allowance.</p><p>Need more users? Add seats individually or save with discounted user packs when account billing supports pack checkout. Contact us for larger teams.</p></div></section>
+      {!personal && <section className="landing-section split-section workspace-section"><div><div className="section-kicker">Workspaces, teams, shops, and offices</div><h2>One workspace for each team, shop, office, or location.</h2><p className="section-copy">A workspace keeps its users, sessions, reports, and items scoped together. Shops or companies with multiple locations can use separate workspaces, and legal or investigation firms can separate teams, offices, or matters according to the supported organization model.</p></div><div className="workspace-card"><strong>Workspace controls</strong><p>Owners and admins manage users and billing. Seat limits apply to active workspace members. Additional users can be added beyond the included allowance.</p><p>Need more users? Add seats individually or save with discounted user packs when account billing supports pack checkout. Contact us for larger teams.</p></div></section>}
 
+      {personal ? <section className="landing-section" id="pricing">
+        <div className="section-kicker">CRED Free</div>
+        <h2>Your first three completed reports are free.</h2>
+        <p>No card or company required. Drafts are free and your allowance never expires. During preview you can keep working after report three.</p>
+        <Link href={isAuthenticated ? '/dashboard' : '/sign-up'} className="button button-primary">{isAuthenticated ? 'Open CRED' : 'Create my account'}</Link>
+      </section> : <>
       <section className="landing-section" id="pricing"><div className="section-kicker">Pricing</div><h2>Start with Essentials. Expand when the workflow needs it.</h2><div className="pricing-grid">{PUBLIC_CRED_PLANS.map((plan) => <article className={`pricing-card ${plan.featured ? 'featured-plan' : ''}`} key={plan.billingKey}>{plan.featured ? <span className="plan-badge">Best starting point</span> : null}<h3>{plan.name}</h3><p className="plan-price">{plan.priceLabel}</p><p className="seat-count">{plan.includedSeats} included seats</p><p className="muted">{plan.description}</p><ul>{plan.highlightedFeatures.map((feature) => <li key={feature}>✓ {feature}</li>)}<li>✓ Additional seats available</li><li>✓ User-pack pricing coming with account billing</li></ul><PricingCheckoutButton plan={plan.billingKey} isAuthenticated={isAuthenticated}>Start {plan.shortName}</PricingCheckoutButton></article>)}</div><p className="pricing-note">Current checkout uses the existing Stripe billing products behind the legacy keys. Seat-pack purchase buttons are not shown until real Stripe prices are configured.</p></section>
 
       <section className="landing-section comparison-section" aria-labelledby="comparison-title"><div className="section-kicker">Feature comparison</div><h2 id="comparison-title">Compare the CRED tiers.</h2><div className="comparison-table" role="table" aria-label="CRED feature comparison"><div className="comparison-row comparison-header" role="row"><div role="columnheader">Feature</div>{PUBLIC_CRED_PLANS.map((plan) => <div role="columnheader" key={plan.tier}>{CRED_TIER_LABELS[plan.tier]}</div>)}</div>{PUBLIC_FEATURE_COMPARISON.map((row) => <div className="comparison-row" role="row" key={row.label}><div role="rowheader">{row.label}</div><div><CheckMark value={row.values.essentials} /></div><div><CheckMark value={row.values.professional} /></div><div><CheckMark value={row.values.investigation} /></div></div>)}</div><div className="mobile-comparison-cards" aria-label="Mobile CRED feature comparison">{PUBLIC_CRED_PLANS.map((plan) => <article className="landing-card" key={plan.tier}><h3>{plan.name}</h3>{PUBLIC_FEATURE_COMPARISON.map((row) => <p key={row.label}><strong>{row.label}:</strong> <CheckMark value={row.values[plan.tier]} /></p>)}</article>)}</div></section>
@@ -170,6 +177,7 @@ export default async function HomePage() {
 
       <section className="landing-section final-cta-section"><div className="landing-card"><div className="section-kicker">Ready when you are</div><h2>Start with the simple documentation workflow.</h2><p>CRED Essentials gives your team Capture → Review → Approve → Export from day one. Professional and Investigation are ready when complex work needs more structure.</p><Link href={isAuthenticated ? '/dashboard?checkout=individual' : '/sign-up?plan=individual'} className="button button-primary">Start with Essentials</Link></div></section>
 
+      </>}
       <footer className="landing-footer"><div><strong>CRED by ProFixIQ</strong><p>Capture → Review → Approve → Export</p></div><div className="footer-links"><a href="#pricing">Pricing</a><Link href="/sign-up?plan=individual">Start with Essentials</Link></div></footer>
     </main>
   )
