@@ -501,7 +501,7 @@ struct AssetEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: finish).disabled(busy || step == .review) }
             }
             .sheet(isPresented: $camera, onDismiss: processPhoto) {
-                Camera(crop: crop && photo == .cover, automatic: voiceFlow && !(crop && photo == .cover)) { image in
+                Camera(crop: crop && photo == .cover) { image in
                     captured = image
                     camera = false
                 }.ignoresSafeArea()

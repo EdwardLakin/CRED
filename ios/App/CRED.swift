@@ -59,6 +59,7 @@ struct Workspace: View {
     @State private var spokenItem: Finding?
     @State private var spokenArea = ""
     @State private var snap = false
+    @State private var photoReply: String?
     @State private var requestingCamera = false
     @State private var waitingForUnlock = false
 
@@ -180,6 +181,7 @@ struct Workspace: View {
                     failure = "Open the app on a device with a camera."
                     return failure
                 }
+                photoReply = nil
                 restartVoice = command.handsFree
                 command.stop()
                 requestingCamera = true
@@ -207,10 +209,10 @@ struct Workspace: View {
         }
     }
 
-    func receivePhoto(_ image: UIImage?) {
+    func receivePhoto(_ image: UIImage) {
         do {
-            guard let image, let data = image.jpegData(compressionQuality: 0.88) else {
-                failure = "Photo cancelled or unavailable."
+            guard let data = image.jpegData(compressionQuality: 0.88) else {
+                failure = "Photo unavailable."
                 return
             }
             var draft = spokenItem ?? Finding()
@@ -538,12 +540,15 @@ struct Workspace: View {
         .fullScreenCover(isPresented: $snap, onDismiss: {
             bindVoice()
             if phase == .active && restartVoice {
-                command.arm(reply: failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo.")
+                command.arm(reply: photoReply)
             }
             restartVoice = false
         }) {
-            Camera(automatic: true) { image in
-                receivePhoto(image)
+            Camera { image in
+                if let image {
+                    receivePhoto(image)
+                    photoReply = failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo."
+                }
                 snap = false
             }.ignoresSafeArea()
         }
@@ -912,7 +917,6 @@ struct Editor: View {
 
 struct Camera: UIViewControllerRepresentable {
     var crop = false
-    var automatic = false
     let finish: (UIImage?) -> Void
     func makeCoordinator() -> Delegate { Delegate(finish) }
     func makeUIViewController(context: Context) -> UIImagePickerController {
@@ -920,25 +924,7 @@ struct Camera: UIViewControllerRepresentable {
         picker.sourceType = .camera
         picker.allowsEditing = crop
         picker.delegate = context.coordinator
-        if automatic {
-            picker.showsCameraControls = false
-            let overlay = UIView(frame: picker.view.bounds)
-            let cancel = UIButton(type: .system)
-            cancel.setTitle("Cancel", for: .normal)
-            cancel.backgroundColor = .white
-            cancel.frame = CGRect(x: 20, y: 65, width: 90, height: 48)
-            let delegate = context.coordinator
-            cancel.addAction(UIAction { _ in delegate.complete(nil) }, for: .touchUpInside)
-            overlay.addSubview(cancel)
-            picker.cameraOverlayView = overlay
-            Task { @MainActor [weak picker] in
-                try? await Task.sleep(for: .seconds(2))
-                guard let picker, picker.view.window != nil, !delegate.finished else { delegate.complete(nil); return }
-                picker.takePicture()
-                try? await Task.sleep(for: .seconds(10))
-                delegate.complete(nil)
-            }
-        }
+        picker.showsCameraControls = true
         return picker
     }
     func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
