@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { signedArchive } from '@/features/ios/signed'
 
 import { EmptyState, SessionCard } from '@/features/sessions'
 import { createQuickCaptureSession } from '@/features/sessions/actions'
@@ -24,8 +25,10 @@ function normalizeFilter(value: string | undefined): SessionFilter {
   return value === 'completed' || value === 'archived' ? value : 'active'
 }
 
-export default async function SessionsPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string }> }) {
-  const { q, filter } = await searchParams
+export default async function SessionsPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string; page?: string }> }) {
+  const { q, filter, page } = await searchParams
+  const currentPage = Math.max(1,Math.min(100000,Math.floor(Number(page)||1)))
+  const offset = (currentPage-1)*40
   const sessionFilter = normalizeFilter(filter)
   const searchTerm = q?.trim() ?? ''
   const querySearchTerm = searchTerm.replace(/[%,]/g, ' ').trim()
@@ -42,9 +45,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
     query = query.not('archived_at', 'is', null)
   } else {
     query = query.is('archived_at', null)
-    if (sessionFilter === 'completed') {
-      query = query.or('status.eq.finalized,review_status.eq.ready_for_delivery')
-    } else {
+    if (sessionFilter === 'active') {
       query = query.not('status', 'eq', 'finalized').not('review_status', 'eq', 'ready_for_delivery')
     }
   }
@@ -53,13 +54,18 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
     query = query.or(`title.ilike.%${querySearchTerm}%,display_id.ilike.%${querySearchTerm}%,customer_name.ilike.%${querySearchTerm}%,asset_label.ilike.%${querySearchTerm}%,unit_number.ilike.%${querySearchTerm}%,vin.ilike.%${querySearchTerm}%`)
   }
 
-  const { data: sessions, error } = await query
+  const { data: sessions, error } = await query.order('id').range(offset,offset+40)
 
   if (error) {
     throw new Error(error.message)
   }
 
-  const sessionResults = sessions ?? []
+  const hasNext = (sessions?.length ?? 0)>40
+  const pageURL=(n:number)=>'/dashboard/sessions?'+new URLSearchParams({filter:sessionFilter,q:searchTerm,page:String(n)})
+  const rows = (sessions ?? []).slice(0,40)
+  const signed = await signedArchive(supabase,profile,sessionFilter==='archived'?[]:rows.map(row=>row.id))
+  const sessionResults = rows.filter(row=>sessionFilter==='archived' ||
+    (sessionFilter==='completed') === (signed.has(row.id)||row.status==='finalized'||row.review_status==='ready_for_delivery'))
   const sessionIds = sessionResults.map((session) => session.id)
   const { data: items } = sessionIds.length > 0
     ? await supabase
@@ -103,8 +109,8 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
       <nav className="tab-row" aria-label="Session filters">
         {[
           ['active', 'Active'],
-          ['completed', 'Completed'],
-          ['archived', 'Archived'],
+          ['completed', 'Inspection archive'],
+          ['archived', 'Manually archived'],
         ].map(([value, label]) => (
           <Link key={value} href={`/dashboard/sessions?filter=${value}${searchTerm ? `&q=${encodeURIComponent(searchTerm)}` : ''}`} className={sessionFilter === value ? 'button button-primary touch-target' : 'button button-secondary touch-target'}>{label}</Link>
         ))}
@@ -125,6 +131,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
         <div className="session-list-grid">
           {sessionResults.map((session) => (
             <SessionCard
+              signedCopy={signed.get(session.id)}
               key={session.id}
               session={session}
               evidenceCount={itemCountBySession.get(session.id) ?? 0}
@@ -136,6 +143,8 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
             />
           ))}
         </div>
+      ) : (hasNext || currentPage>1) ? (
+        <p>No matching inspections on this page. Try another page or search all inspections.</p>
       ) : (
         <EmptyState
           title={searchTerm ? 'No matching sessions' : sessionFilter === 'archived' ? 'No archived sessions' : sessionFilter === 'completed' ? 'No completed sessions' : 'No active sessions yet'}
@@ -144,6 +153,11 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
           actionLabel="New Session"
         />
       )}
+      {(currentPage>1 || hasNext) && <nav className="page-actions" aria-label="Inspection pages">
+        {currentPage>1&&<Link href={pageURL(currentPage-1)}>Newer inspections</Link>}
+        <span>Page {currentPage}</span>
+        {hasNext&&<Link href={pageURL(currentPage+1)}>Older inspections</Link>}
+      </nav>}
     </main>
   )
 }

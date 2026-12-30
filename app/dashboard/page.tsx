@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { signedArchive } from '@/features/ios/signed'
 import { redirect } from 'next/navigation'
 
 import { Card } from '@/components/ui'
@@ -31,7 +32,7 @@ function getContinueSession(sessions: Parameters<typeof getSessionWorkflowState>
 
 function getDashboardAction(session: Parameters<typeof getSessionWorkflowState>[0] | undefined) {
   if (!session) {
-    return { label: 'No Active Session', title: 'Start New Session', description: 'Create a clean workspace for photos, notes, forms, and documents.', href: null }
+    return { label: 'No recent active session', title: 'Start New Session', description: 'Create a clean workspace for photos, notes, forms, and documents.', href: null }
   }
 
   const state = getSessionWorkflowState(session)
@@ -51,20 +52,26 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   }
 
   const { supabase, profile } = await requireSessionWorkspace()
-  const { data: sessions, error } = await supabase
+  const loadPage = (offset:number) => supabase
     .from('documentation_sessions')
     .select('*')
     .eq('organization_id', profile.organization_id)
     .is('deleted_at', null)
     .is('archived_at', null)
     .order('created_at', { ascending: false })
+    .not('status','eq','finalized').not('review_status','eq','ready_for_delivery')
+    .order('id')
+    .range(offset,offset+5)
     .limit(6)
 
-  if (error) {
-    throw new Error(error.message)
+  const recentSessions: NonNullable<Awaited<ReturnType<typeof loadPage>>['data']> = []
+  for(let offset=0;offset<18 && recentSessions.length<6;offset+=6){
+    const {data:page,error}=await loadPage(offset)
+    if(error) throw new Error(error.message)
+    const signed=await signedArchive(supabase,profile,page.map(row=>row.id))
+    recentSessions.push(...page.filter(row=>!signed.has(row.id)).slice(0,6-recentSessions.length))
+    if(page.length<6) break
   }
-
-  const recentSessions = sessions ?? []
   const continueSession = getContinueSession(recentSessions)
   const dashboardAction = getDashboardAction(continueSession)
   const sessionIds = recentSessions.map((session) => session.id)
@@ -98,6 +105,10 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         <p className="success">That internal admin area is hidden from normal capture work. Start or continue a session below.</p>
       ) : null}
 
+      <div className="page-actions">
+        <Link className="button button-secondary touch-target" href="/dashboard/sessions?filter=completed">Inspection archive</Link>
+        <Link className="button button-secondary touch-target" href="/dashboard/profile">My profile</Link>
+      </div>
       <section className="hero-card operational-hero">
         <div>
           <p className="eyebrow">Field documentation workspace</p>

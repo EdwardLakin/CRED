@@ -62,8 +62,8 @@ test("delete action authorizes with the user before performing the scoped mutati
 
 test("archived filter tab is present and filter links preserve search terms", () => {
   assert.match(sessionsPage, /\['active', 'Active'\]/);
-  assert.match(sessionsPage, /\['completed', 'Completed'\]/);
-  assert.match(sessionsPage, /\['archived', 'Archived'\]/);
+  assert.match(sessionsPage, /\['completed', 'Inspection archive'\]/);
+  assert.match(sessionsPage, /\['archived', 'Manually archived'\]/);
   assert.match(sessionsPage, /filter=\$\{value\}\$\{searchTerm \? `&q=\$\{encodeURIComponent\(searchTerm\)\}` : ''\}/);
 });
 

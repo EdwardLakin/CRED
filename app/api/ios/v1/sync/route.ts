@@ -11,7 +11,7 @@ import { createClient } from '@/lib/supabase/server'
 import type { Database } from '@/lib/supabase/database.types'
 
 import { approvalInput, evidenceRevision, receipt } from '@/features/ios/receipt'
-import { latest, signedAction } from '@/features/ios/signed'
+import { latest, signedAction, signedArchive } from '@/features/ios/signed'
 
 const id = z.uuid().transform(value => value.toLowerCase())
 const media = z.object({ id, size: z.int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
@@ -72,6 +72,10 @@ export async function POST(request: Request) {
         if (error) return unavailable()
         sessions.push(...data.map(s=>({id:s.id,title:s.title,version:version(s)})))
         if (data.length < 100) break
+      }
+      if (b.op==='list') {
+        const signed=await signedArchive(db,profile,sessions.map(row=>row.id))
+        return reply({sessions:sessions.map(row=>signed.has(row.id)?{...row,signed:true}:row)})
       }
       return reply({sessions})
     }

@@ -14,6 +14,7 @@ function canArchiveFromCard(session: DocumentationSession) {
 
 export function SessionCard({
   session,
+  signedCopy,
   evidenceCount,
   showOperationalAction = false,
   showArchiveAction = false,
@@ -22,6 +23,7 @@ export function SessionCard({
   currentReport,
 }: {
   session: DocumentationSession
+  signedCopy?: string
   evidenceCount?: number
   showOperationalAction?: boolean
   showArchiveAction?: boolean
@@ -30,7 +32,7 @@ export function SessionCard({
   currentReport?: SessionCardTitleDraft
 }) {
   const action = showOperationalAction ? getSessionOperationalAction(session) : null
-  const href = action?.href ?? `/dashboard/sessions/${session.id}`
+  const href = signedCopy ? `/dashboard/sessions/${session.id}/report` : action?.href ?? `/dashboard/sessions/${session.id}`
   const createdValue = formatDateTime(session.created_at, timeZone)
   const updatedValue = formatDateTime(session.updated_at ?? session.created_at, timeZone)
   const evidenceLabel = evidenceCount === undefined ? 'Not available' : `${evidenceCount} item${evidenceCount === 1 ? '' : 's'}`
@@ -49,7 +51,7 @@ export function SessionCard({
             <h3>{primaryTitle}</h3>
             <p className="muted">{secondarySummary}</p>
           </div>
-          <SessionStatusBadge status={getSessionWorkflowStatus(session)} />
+          {signedCopy ? <strong>Signed iPhone copy</strong> : <SessionStatusBadge status={getSessionWorkflowStatus(session)} />}
         </div>
         <dl className="session-meta-grid">
           <div>
@@ -67,11 +69,12 @@ export function SessionCard({
           {showOperationalAction ? (
             <div>
               <dt>Action</dt>
-              <dd className="session-card-action">{action?.label}</dd>
+              <dd className="session-card-action">{signedCopy ? 'View report' : action?.label}</dd>
             </div>
           ) : null}
         </dl>
       </Link>
+      {signedCopy && <a className="button button-secondary touch-target" href={`/api/ios/v1/reports/${session.id}?copy=${signedCopy}`}>Download signed PDF</a>}
       {showManagementActions ? (
         <details className="session-card-manage">
           <summary className="secondary-link touch-target">Manage</summary>
