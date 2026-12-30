@@ -11,8 +11,14 @@ struct SpokenInspection {
     private var stage = Stage.idle
     private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
 
+    // Keep the existing local wake boundary. Never activate on bare "inspector".
+    static func canonicalWake(_ speech: String) -> String {
+        speech.replacingOccurrences(of: #"(?i)^\s*hey[, ]+inspector(?=$|[\s,.!?])"#,
+                                    with: "CRED", options: .regularExpression)
+    }
+
     static func body(_ speech: String) -> String {
-        var text = speech.trimmingCharacters(in: trim)
+        var text = canonicalWake(speech).trimmingCharacters(in: trim)
         for key in ["hey cred", "cred"] {
             if text.lowercased() == key { return "" }
             let rest = text.dropFirst(key.count)
@@ -58,12 +64,22 @@ struct SpokenInspection {
             stage = .idle
             return .finish("Setup cancelled.")
         }
+        // Parse the entire utterance even if the wake word was a separate turn.
+        if let profile = AssetProfile.launch(text), !profile.populated.isEmpty {
+            stage = .idle
+            return .create(text)
+        }
         if let type = Self.requestedType(speech) { return identify(type) }
         switch stage {
         case .idle:
             if text.isEmpty { return identify("") }
             return .finish("Say CRED, start a new inspection, or open an existing report.")
         case .type:
+            let command = "Start " + text
+            if let profile = AssetProfile.launch(command), !profile.populated.isEmpty {
+                stage = .idle
+                return .create(command)
+            }
             let type = response.hasSuffix(" inspection") ? String(response.dropLast(11)) : response
             return identify(type.replacingOccurrences(of: "^(a|an|new) +", with: "", options: .regularExpression))
         case .identifier(let type):

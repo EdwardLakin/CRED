@@ -267,7 +267,7 @@ final class Voice: ObservableObject {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["CRED", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
+        request.contextualStrings = ["CRED", "Hey Inspector", "Start a new house inspection", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
         gate.replace(request)
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
@@ -297,8 +297,9 @@ final class Voice: ObservableObject {
                 if let words, !words.isEmpty {
                     self.failures = 0
                     // Idle conversation is neither shown nor retained.
-                    if VoiceIntent.parse(words, prompted: self.prompted) != nil {
-                        self.candidate = words
+                    let command = SpokenInspection.canonicalWake(words)
+                    if VoiceIntent.parse(command, prompted: self.prompted) != nil {
+                        self.candidate = command
                         self.partial = words
                         self.commandActive = true
                     } else {
