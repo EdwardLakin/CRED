@@ -5,26 +5,45 @@ import SherpaOnnx
 actor VoiceARenderer {
     static let shared = VoiceARenderer()
     private var engine: SherpaOnnxOfflineTtsWrapper?
-    private var cached: (text: String, samples: [Float])?
+    private var cached: (text: String, options: SpeechOptions, samples: [Float])?
 
-    func render(_ text: String) throws -> [Float] {
+    func render(_ text: String, options: SpeechOptions = SpeechOptions()) throws -> [Float] {
         try Task.checkCancellation()
-        if let cached, cached.text == text { return cached.samples }
+        if let cached, cached.text == text, cached.options == options { return cached.samples }
         guard !text.isEmpty, text.count <= 240 else { throw RenderError.invalidAudio }
-        let samples = try autoreleasepool {
-            let tts = try loadEngine()
-            let audio = tts.generate(text: VoiceASpokenText.expandDigits(text), sid: 3, speed: 1.0) // Kokoro 1.0 af_heart
-            guard audio.sampleRate == 24_000 else { throw RenderError.invalidAudio }
-            let frames = audio.samples
-            guard (2_400...360_000).contains(frames.count),
-                  frames.allSatisfy({ $0.isFinite }),
-                  let peak = frames.lazy.map({ abs($0) }).max(), peak > 0.01
-            else { throw RenderError.invalidAudio }
-            let gain = Float(0.8) / peak
-            return frames.map { $0 * gain }
+        let tts = try loadEngine()
+        var samples: [Float] = []
+        let phrases = VoiceASpokenText.phrases(text, options: options)
+        guard !phrases.isEmpty, phrases.reduce(0, { $0 + $1.text.count }) <= 1200 else {
+            throw RenderError.invalidAudio
         }
+        for phrase in phrases {
+            try Task.checkCancellation()
+            let frames: [Float] = try autoreleasepool {
+                let audio = tts.generate(text: phrase.text, sid: 3, speed: options.rate) // Kokoro af_heart
+                guard audio.sampleRate == 24_000 else { throw RenderError.invalidAudio }
+                return audio.samples
+            }
+            guard frames.allSatisfy({ $0.isFinite }),
+                  let start = frames.firstIndex(where: { abs($0) > 0.001 }),
+                  let end = frames.lastIndex(where: { abs($0) > 0.001 }) else {
+                throw RenderError.invalidAudio
+            }
+            // Leave a short safety margin around speech, replacing model silence
+            // with a predictable pause at each clause boundary.
+            let clip = frames[max(0, start - 480)..<min(frames.count, end + 721)]
+            guard samples.count + clip.count + phrase.pauseMS * 24 <= 480_000 else {
+                throw RenderError.invalidAudio
+            }
+            samples.append(contentsOf: clip)
+            samples.append(contentsOf: repeatElement(Float.zero, count: phrase.pauseMS * 24))
+        }
+        guard samples.count >= 2400, let peak = samples.lazy.map({ abs($0) }).max(), peak > 0.01
+        else { throw RenderError.invalidAudio }
+        let gain = Float(0.8) / peak
+        samples = samples.map { $0 * gain }
         try Task.checkCancellation()
-        cached = (text, samples)
+        cached = (text, options, samples)
         return samples
     }
 

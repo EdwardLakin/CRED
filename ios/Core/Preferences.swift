@@ -44,6 +44,7 @@ struct Preferences: Codable, Equatable {
     var signature: Data?
     var voice = true
     var wake = WakeWord.cred // Retain the legacy Codable key.
+    var speechOptions: SpeechOptions?
     var assistantName: String?
     var conversationSeconds: Int?
     var voiceSettings: AssistantWake {
