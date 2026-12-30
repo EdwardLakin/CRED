@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { signedArchive } from '@/features/ios/signed'
 
 import { EmptyState, SessionCard } from '@/features/sessions'
 import { createQuickCaptureSession } from '@/features/sessions/actions'
@@ -42,9 +43,7 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
     query = query.not('archived_at', 'is', null)
   } else {
     query = query.is('archived_at', null)
-    if (sessionFilter === 'completed') {
-      query = query.or('status.eq.finalized,review_status.eq.ready_for_delivery')
-    } else {
+    if (sessionFilter === 'active') {
       query = query.not('status', 'eq', 'finalized').not('review_status', 'eq', 'ready_for_delivery')
     }
   }
@@ -59,7 +58,10 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
     throw new Error(error.message)
   }
 
-  const sessionResults = sessions ?? []
+  const rows = sessions ?? []
+  const signed = await signedArchive(supabase,profile,sessionFilter==='archived'?[]:rows.map(row=>row.id))
+  const sessionResults = rows.filter(row=>sessionFilter==='archived' ||
+    (sessionFilter==='completed') === (signed.has(row.id)||row.status==='finalized'||row.review_status==='ready_for_delivery'))
   const sessionIds = sessionResults.map((session) => session.id)
   const { data: items } = sessionIds.length > 0
     ? await supabase
@@ -103,8 +105,8 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
       <nav className="tab-row" aria-label="Session filters">
         {[
           ['active', 'Active'],
-          ['completed', 'Completed'],
-          ['archived', 'Archived'],
+          ['completed', 'Inspection archive'],
+          ['archived', 'Manually archived'],
         ].map(([value, label]) => (
           <Link key={value} href={`/dashboard/sessions?filter=${value}${searchTerm ? `&q=${encodeURIComponent(searchTerm)}` : ''}`} className={sessionFilter === value ? 'button button-primary touch-target' : 'button button-secondary touch-target'}>{label}</Link>
         ))}
@@ -123,7 +125,16 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
 
       {sessionResults.length > 0 ? (
         <div className="session-list-grid">
-          {sessionResults.map((session) => (
+          {sessionResults.map((session) => signed.has(session.id) ? (
+            <article className="card workspace-card" key={session.id}>
+              <p className="eyebrow">Signed iPhone copy</p>
+              <h2>{session.title}</h2><p>{session.customer_name}</p>
+              <div className="page-actions">
+                <a className="button button-primary" href={`/api/ios/v1/reports/${session.id}?copy=${signed.get(session.id)}`}>Download signed PDF</a>
+                <Link className="button button-secondary" href={`/dashboard/sessions/${session.id}/report`}>View details</Link>
+              </div>
+            </article>
+          ) : (
             <SessionCard
               key={session.id}
               session={session}

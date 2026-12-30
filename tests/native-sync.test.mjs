@@ -28,6 +28,7 @@ function fixture() {
           return this
         },
         eq(k,v){rows=rows.filter(r=>r[k]===v);return this},
+        in(k,values){rows=rows.filter(r=>values.includes(r[k]));return this},
         match(scope){for(const [k,v] of Object.entries(scope)) this.eq(k,v);return this},
         is(k){rows=rows.filter(r=>r[k]==null);return this},
         order(k){rows.sort((a,b)=>a[k]-b[k]);return this},
@@ -212,12 +213,14 @@ test('signed report verifies both uploads, is retry-safe and goes stale on edit'
   assert.deepEqual((await f.call('approve',{approval})).approval,approval)
   assert.deepEqual((await f.call('approve',{approval})).approval,approval)
   assert.equal(f.tables.ios_signed_reports.length,1)
+  assert.equal((await f.call('list')).sessions[0].signed,true)
   assert.equal(f.tables.documentation_sessions[0].review_status,'draft')
   assert.equal((await f.call('retrieve',{approval})).pdf,ticket.pdf)
   assert.equal((await f.call('prepare',{approval:{...approval,id:randomUUID()}})).status,409)
   assert.equal((await f.call('retrieve',{approval,organizationID:randomUUID()})).status,403)
   f.tables.capture_items[0].technician_note='Changed'
   assert.equal((await f.call('read')).approval,null)
+  assert.equal((await f.call('list')).sessions[0].signed,undefined)
   assert.equal((await f.call('retrieve',{approval})).status,409)
   assert.equal((await f.call('approve',{approval})).status,409)
 })

@@ -86,3 +86,30 @@ export async function signedAction(db:DB, profile:CurrentProfile, sid:string, re
   await recordUsageEvent({...event,eventType:'signature_captured'})
   return {approval:a}
 }
+
+// Only consider sessions already visible through the caller's RLS-filtered query.
+// A signed copy is completed only while its evidence still matches the session.
+export async function signedArchive(db:DB, profile:CurrentProfile, ids:string[]) {
+  const current=new Map<string,string>()
+  if(!ids.length || !requireActiveBillingAccess(profile).ok) return current
+  const admin=createAdminClient()
+  for(let start=0;start<ids.length;start+=60){
+    const batch=ids.slice(start,start+60)
+    const latestRows=new Map<string,{id:string;revision:string}>()
+    for(let offset=0;;offset+=200){
+      const result=await admin.from('ios_signed_reports').select('session_id,id,revision')
+        .eq('organization_id',profile.organization_id).eq('created_by',profile.id)
+        .in('session_id',batch).order('created_at',{ascending:false}).order('id').range(offset,offset+199)
+      if(result.error) throw new Error('Unable to check signed inspections')
+      for(const row of result.data) if(!latestRows.has(row.session_id)) latestRows.set(row.session_id,row)
+      if(result.data.length<200)break
+    }
+    const entries=[...latestRows]
+    for(let index=0;index<entries.length;index+=4){
+      await Promise.all(entries.slice(index,index+4).map(async ([id,row])=>{
+        if(row.revision===await currentRevision(db,profile.organization_id,id)) current.set(id,row.id)
+      }))
+    }
+  }
+  return current
+}
