@@ -161,6 +161,14 @@ final class WorkspaceAPI {
         }
     }
 
+    func reportAllowance() async -> ReportAllowance? {
+        guard let account,
+              let bytes = try? await authenticated("api/billing/entitlement", timeout: 5),
+              let usage = try? JSONDecoder().decode(ReportAllowance.self, from: bytes),
+              usage.matches(user: account.userID, organization: account.organizationID) else { return nil }
+        return usage
+    }
+
     func identity() async throws -> LinkedWorkspace { try await call(SyncRequest(op: "identity")) }
 
     func list(approved: Bool = false) async throws -> [SessionChoice] {
