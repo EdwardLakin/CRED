@@ -68,7 +68,7 @@ struct HandsFreeCapture: View {
                                 .padding(8).background(.black.opacity(0.66), in: Capsule()).padding(8)
                         }
                 }.accessibilityLabel("Edit photos and markup")
-                Text("Say “\(voice.wake.rawValue), add another photo” to keep it with this item.")
+                Text("Say “\(AssistantWake.name), add another photo” to keep it with this item.")
                     .font(.footnote).foregroundStyle(Color.credMuted)
             } else {
                 Button(action: takePhoto) {
@@ -83,9 +83,9 @@ struct HandsFreeCapture: View {
                 if let draft, !draft.note.isEmpty { Text(draft.note) }
                 if !voice.partial.isEmpty { Text(voice.partial).foregroundStyle(Color.credBlue) }
                 Divider()
-                Text(draft == nil ? "Say “\(voice.wake.rawValue), new item, \(job.nextPrompt ?? job.missing.first?.rawValue ?? "bathroom flooring")”" :
+                Text(draft == nil ? "Say “\(AssistantWake.name), new item, \(job.nextPrompt ?? job.missing.first?.rawValue ?? "bathroom flooring")”" :
                         (job.needsPhoto && draft?.photoIDs.isEmpty == true ? "Add a photo to save this item." :
-                            "Say “\(voice.wake.rawValue), save item”"))
+                            "Say “\(AssistantWake.name), save item”"))
                     .font(.subheadline).foregroundStyle(Color.credMuted)
             }.frame(maxWidth: .infinity).multilineTextAlignment(.center)
         }.reportCard()

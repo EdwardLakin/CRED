@@ -219,7 +219,7 @@ struct Dashboard: View {
                                         .foregroundStyle(command.handsFree ? Color.green : Color.credMuted)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(command.handsFree ? "Hands-free voice on" : "Hands-free voice paused").font(.subheadline.bold())
-                                        Text(command.status.isEmpty || command.status == "Listening for CRED…" ? "Say “CRED, start a new house inspection”" : command.status)
+                                        Text(command.status.isEmpty || command.status == AssistantWake.listening ? "Say “\(AssistantWake.greeting), start a new house inspection”" : command.status)
                                             .font(.caption).foregroundStyle(Color.credMuted).lineLimit(2)
                                     }
                                     Spacer()

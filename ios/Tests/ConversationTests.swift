@@ -5,10 +5,10 @@ final class ConversationTests: XCTestCase {
     func testSilenceAndWakeBoundary() {
         XCTAssertNil(VoiceIntent.parse("", prompted: true))
         XCTAssertNil(VoiceIntent.parse(" ... ", prompted: true))
-        XCTAssertEqual(VoiceIntent.parse("CRED", prompted: false), .wake)
+        XCTAssertEqual(VoiceIntent.parse("Vera", prompted: false), .wake)
         XCTAssertEqual(VoiceIntent.parse("What did I say?", prompted: true), .unknown)
         XCTAssertNil(VoiceIntent.parse("What did I say?", prompted: false))
-        XCTAssertTrue(CaptureConversation.ends("CRED, that's all."))
+        XCTAssertTrue(CaptureConversation.ends("Vera, that's all."))
         XCTAssertFalse(CaptureConversation.ends("That's all the damage I found"))
     }
 
@@ -20,6 +20,20 @@ final class ConversationTests: XCTestCase {
         for action in ["confirm", "save", "cancel", "photo"] {
             XCTAssertNil(CaptureConversation.resolve(action, value: input, input: input))
         }
+    }
+
+    func testWakePhrasesAndFollowUpGate() {
+        for name in ["Vera", "Hey Vera", "Hey, Vera", "HEY  VERA"] {
+            XCTAssertEqual(VoiceIntent.parse(name, prompted: false), .wake)
+            XCTAssertEqual(VoiceIntent.parse(name + ", take a photo", prompted: false), .photo)
+            XCTAssertTrue(CaptureConversation.ends(name + ", go to sleep"))
+        }
+        for text in ["CRED", "Hey Inspector", "veranda", "Vera’s", "Hey Vera2", "I said Vera", "take a photo"] {
+            XCTAssertNil(VoiceIntent.parse(text, prompted: false))
+        }
+        XCTAssertEqual(CaptureConversation.idleSeconds, 5)
+        XCTAssertEqual(VoiceIntent.parse("take a photo", prompted: true), .photo)
+        XCTAssertEqual(VoiceIntent.parse("add note, paint on veranda", prompted: true), .append("paint on veranda"))
     }
 
     func testLimitedHistory() {

@@ -11,23 +11,8 @@ struct SpokenInspection {
     private var stage = Stage.idle
     private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
 
-    // Keep the existing local wake boundary. Never activate on bare "inspector".
-    static func canonicalWake(_ speech: String) -> String {
-        speech.replacingOccurrences(of: #"(?i)^\s*hey[, ]+inspector(?=$|[\s,.!?])"#,
-                                    with: "CRED", options: .regularExpression)
-    }
-
     static func body(_ speech: String) -> String {
-        var text = canonicalWake(speech).trimmingCharacters(in: trim)
-        for key in ["hey cred", "cred"] {
-            if text.lowercased() == key { return "" }
-            let rest = text.dropFirst(key.count)
-            if text.lowercased().hasPrefix(key), let first = rest.first, first.isWhitespace || first.isPunctuation {
-                text = String(rest).trimmingCharacters(in: trim)
-                break
-            }
-        }
-        return text
+        AssistantWake.remainder(speech) ?? speech.trimmingCharacters(in: trim)
     }
 
     static func requestedType(_ speech: String) -> String? {
@@ -73,7 +58,7 @@ struct SpokenInspection {
         switch stage {
         case .idle:
             if text.isEmpty { return identify("") }
-            return .finish("Say CRED, start a new inspection, or open an existing report.")
+            return .finish("Say \(AssistantWake.name), start a new inspection, or open an existing report.")
         case .type:
             let command = "Start " + text
             if let profile = AssetProfile.launch(command), !profile.populated.isEmpty {

@@ -1,21 +1,40 @@
 import Foundation
 
+enum AssistantWake {
+    static let name = "Vera"
+    static let greeting = "Hey \(name)"
+    static let listening = "Listening for \(name)…"
+    static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+
+    // nil means no wake phrase. An empty remainder means wake alone.
+    static func remainder(_ text: String) -> String? {
+        var words = text.trimmingCharacters(in: trim)[...]
+        if words.prefix(3).lowercased() == "hey" {
+            words = words.dropFirst(3)
+            guard let separator = words.first, separator.isWhitespace || separator == "," else { return nil }
+            words = words.drop(while: { $0.isWhitespace || $0 == "," })
+        }
+        guard words.prefix(name.count).lowercased() == name.lowercased() else { return nil }
+        let tail = words.dropFirst(name.count)
+        if let next = tail.first, !next.isWhitespace && !",.!?:;–—".contains(next) { return nil }
+        return String(tail).trimmingCharacters(in: trim)
+    }
+}
+
 enum VoiceIntent: Equatable {
     case wake, stop, next, confirm, cancel, photo, named(String), new(String), append(String), area(String), rating(Severity), readLast, unknown
 
-    static func parse(_ input: String, prompted: Bool, wake: WakeWord = .cred) -> Self? {
-        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        var words = input.trimmingCharacters(in: trim)
-        guard !words.isEmpty else { return nil }
-        let key = wake.rawValue.lowercased()
-        if words.lowercased().hasPrefix("hey ") {
-            words = String(words.dropFirst(4)).trimmingCharacters(in: trim)
-            guard words.lowercased().hasPrefix(key) else { return nil }
+    static func parse(_ input: String, prompted: Bool) -> Self? {
+        let trim = AssistantWake.trim
+        let phrase = input.trimmingCharacters(in: trim)
+        guard !phrase.isEmpty else { return nil }
+        let words: String
+        if let body = AssistantWake.remainder(phrase) {
+            words = body
+        } else {
+            guard prompted, !phrase.lowercased().hasPrefix("hey ") else { return nil }
+            words = phrase
         }
-        let startsWithWake = words.lowercased() == key ||
-            (words.lowercased().hasPrefix(key) && words.dropFirst(key.count).first.map { $0.isWhitespace || $0.isPunctuation } == true)
-        guard prompted || startsWithWake else { return nil }
-        if startsWithWake { words = String(words.dropFirst(key.count)).trimmingCharacters(in: trim) }
         let lower = words.lowercased()
         switch lower {
         case "": return .wake
