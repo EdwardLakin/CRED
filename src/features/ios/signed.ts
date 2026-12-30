@@ -98,7 +98,7 @@ export async function signedArchive(db:DB, profile:CurrentProfile, ids:string[])
     const latestRows=new Map<string,{id:string;revision:string}>()
     for(let offset=0;;offset+=200){
       const result=await admin.from('ios_signed_reports').select('session_id,id,revision')
-        .eq('organization_id',profile.organization_id).eq('created_by',profile.id)
+        .eq('organization_id',profile.organization_id)
         .in('session_id',batch).order('created_at',{ascending:false}).order('id').range(offset,offset+199)
       if(result.error) throw new Error('Unable to check signed inspections')
       for(const row of result.data) if(!latestRows.has(row.session_id)) latestRows.set(row.session_id,row)

@@ -32,7 +32,7 @@ function getContinueSession(sessions: Parameters<typeof getSessionWorkflowState>
 
 function getDashboardAction(session: Parameters<typeof getSessionWorkflowState>[0] | undefined) {
   if (!session) {
-    return { label: 'No Active Session', title: 'Start New Session', description: 'Create a clean workspace for photos, notes, forms, and documents.', href: null }
+    return { label: 'No recent active session', title: 'Start New Session', description: 'Create a clean workspace for photos, notes, forms, and documents.', href: null }
   }
 
   const state = getSessionWorkflowState(session)
@@ -65,7 +65,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     .limit(6)
 
   const recentSessions: NonNullable<Awaited<ReturnType<typeof loadPage>>['data']> = []
-  for(let offset=0;recentSessions.length<6;offset+=6){
+  for(let offset=0;offset<18 && recentSessions.length<6;offset+=6){
     const {data:page,error}=await loadPage(offset)
     if(error) throw new Error(error.message)
     const signed=await signedArchive(supabase,profile,page.map(row=>row.id))

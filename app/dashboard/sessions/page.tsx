@@ -25,8 +25,10 @@ function normalizeFilter(value: string | undefined): SessionFilter {
   return value === 'completed' || value === 'archived' ? value : 'active'
 }
 
-export default async function SessionsPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string }> }) {
-  const { q, filter } = await searchParams
+export default async function SessionsPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string; page?: string }> }) {
+  const { q, filter, page } = await searchParams
+  const currentPage = Math.max(1,Math.min(100000,Math.floor(Number(page)||1)))
+  const offset = (currentPage-1)*40
   const sessionFilter = normalizeFilter(filter)
   const searchTerm = q?.trim() ?? ''
   const querySearchTerm = searchTerm.replace(/[%,]/g, ' ').trim()
@@ -52,13 +54,15 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
     query = query.or(`title.ilike.%${querySearchTerm}%,display_id.ilike.%${querySearchTerm}%,customer_name.ilike.%${querySearchTerm}%,asset_label.ilike.%${querySearchTerm}%,unit_number.ilike.%${querySearchTerm}%,vin.ilike.%${querySearchTerm}%`)
   }
 
-  const { data: sessions, error } = await query
+  const { data: sessions, error } = await query.order('id').range(offset,offset+40)
 
   if (error) {
     throw new Error(error.message)
   }
 
-  const rows = sessions ?? []
+  const hasNext = (sessions?.length ?? 0)>40
+  const pageURL=(n:number)=>'/dashboard/sessions?'+new URLSearchParams({filter:sessionFilter,q:searchTerm,page:String(n)})
+  const rows = (sessions ?? []).slice(0,40)
   const signed = await signedArchive(supabase,profile,sessionFilter==='archived'?[]:rows.map(row=>row.id))
   const sessionResults = rows.filter(row=>sessionFilter==='archived' ||
     (sessionFilter==='completed') === (signed.has(row.id)||row.status==='finalized'||row.review_status==='ready_for_delivery'))
@@ -125,17 +129,9 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
 
       {sessionResults.length > 0 ? (
         <div className="session-list-grid">
-          {sessionResults.map((session) => signed.has(session.id) ? (
-            <article className="card workspace-card" key={session.id}>
-              <p className="eyebrow">Signed iPhone copy</p>
-              <h2>{session.title}</h2><p>{session.customer_name}</p>
-              <div className="page-actions">
-                <a className="button button-primary" href={`/api/ios/v1/reports/${session.id}?copy=${signed.get(session.id)}`}>Download signed PDF</a>
-                <Link className="button button-secondary" href={`/dashboard/sessions/${session.id}/report`}>View details</Link>
-              </div>
-            </article>
-          ) : (
+          {sessionResults.map((session) => (
             <SessionCard
+              signedCopy={signed.get(session.id)}
               key={session.id}
               session={session}
               evidenceCount={itemCountBySession.get(session.id) ?? 0}
@@ -147,6 +143,8 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
             />
           ))}
         </div>
+      ) : (hasNext || currentPage>1) ? (
+        <p>No matching inspections on this page. Try another page or search all inspections.</p>
       ) : (
         <EmptyState
           title={searchTerm ? 'No matching sessions' : sessionFilter === 'archived' ? 'No archived sessions' : sessionFilter === 'completed' ? 'No completed sessions' : 'No active sessions yet'}
@@ -155,6 +153,11 @@ export default async function SessionsPage({ searchParams }: { searchParams: Pro
           actionLabel="New Session"
         />
       )}
+      {(currentPage>1 || hasNext) && <nav className="page-actions" aria-label="Inspection pages">
+        {currentPage>1&&<Link href={pageURL(currentPage-1)}>Newer inspections</Link>}
+        <span>Page {currentPage}</span>
+        {hasNext&&<Link href={pageURL(currentPage+1)}>Older inspections</Link>}
+      </nav>}
     </main>
   )
 }
