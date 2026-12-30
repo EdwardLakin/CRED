@@ -42,6 +42,7 @@ struct Finding: Codable, Identifiable, Equatable {
 struct Inspection: Codable, Identifiable, Equatable {
     var id = UUID()
     var profile: AssetProfile?
+    var assetBaseline: AssetBaseline?
     var asset: String
     var customer: String
     var inspector: String

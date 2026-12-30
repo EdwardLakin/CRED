@@ -372,7 +372,7 @@ struct AssetEditor: View {
                 }
                 Toggle("Include identification appendix", isOn: $profile.appendix)
             } header: { Text("Identification photos") } footer: {
-                Text("Original asset photos and editable details stay on this device. The signed PDF includes the cover, saved details and any selected appendix.")
+                Text("For workspace inspections, original photos and details sync privately across your devices and the web. Device-only inspections stay here. The appendix switch controls the PDF only.")
             }
         }
     }

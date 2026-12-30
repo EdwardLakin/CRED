@@ -11,7 +11,7 @@ struct LinkedWorkspace: Codable, Equatable {
     var scope: AccountScope { AccountScope(organizationID: organizationID, userID: userID) }
 }
 
-private struct PhotoUpload: Encodable {
+private struct PhotoUpload: Codable {
     let id: UUID
     let size: Int
     let digest: String
@@ -32,6 +32,7 @@ private struct SyncRequest: Encodable {
     var version: String?
     var approval: SignedReceipt?
     var baseID: UUID?
+    var assetVersion: UUID?
 }
 
 private struct ReceiptResponse: Decodable {
@@ -114,6 +115,7 @@ final class WorkspaceAPI {
             try await download(photo, job: id, archive: staging)
         }
         try Task.checkCancellation()
+        job = try await syncAssets(job, archive: staging, readOnly: true)
         return try archive.revision(of: job, source: staging) { data in
             if data.starts(with: [0xff,0xd8]) { return data }
             guard let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.95) else { throw SyncFailure.missing }
@@ -242,6 +244,7 @@ final class WorkspaceAPI {
             try await download(id, job: job.id, archive: archive)
         }
         try archive.checkFiles(next)
+        next = try await syncAssets(next, archive: archive)
         var prior = next
         prior.web = job.web
         let action = try prior.approvalTransfer(remote: remote)
@@ -254,12 +257,12 @@ final class WorkspaceAPI {
                 signedAt: Int64(signature.date.timeIntervalSince1970 * 1000),
                 pdfHash: digest(pdf), inkHash: digest(signature.image), pdfSize: pdf.count, inkSize: signature.image.count)
             let tickets: ReceiptResponse = try await call(SyncRequest(op: "prepare", session: job.id,
-                approval: approval, baseID: job.web?.approval?.id))
+                approval: approval, baseID: job.web?.approval?.id, assetVersion: next.assetBaseline?.version))
             if tickets.approval == nil {
                 try await sendSigned(tickets.pdf, data: pdf, type: "application/pdf")
                 try await sendSigned(tickets.ink, data: signature.image, type: "image/png")
                 let ack: ReceiptResponse = try await call(SyncRequest(op: "approve", session: job.id,
-                    approval: approval, baseID: job.web?.approval?.id))
+                    approval: approval, baseID: job.web?.approval?.id, assetVersion: next.assetBaseline?.version))
                 guard ack.approval == approval else { throw SyncFailure.conflict }
             } else if tickets.approval != approval { throw SyncFailure.conflict }
             next.web?.approval = approval
@@ -327,5 +330,99 @@ extension WorkspaceAPI {
         let result = try JSONDecoder().decode(SettingsSnapshot.self, from: bytes)
         if let logo = result.value.business.logo, UIImage(data: logo) == nil { throw SettingsError.logo }
         return result
+    }
+}
+
+private struct AssetRequest: Encodable {
+    let op: String
+    let session: UUID
+    let organizationID: UUID
+    let userID: UUID
+    var version: UUID?
+    var receipt: UUID?
+    var file: PhotoUpload?
+    var value: CloudValue?
+}
+private struct CloudValue: Codable {
+    let inspector: String
+    let profile: AssetProfile?
+    let files: [PhotoUpload]
+}
+private struct AssetResponse: Decodable {
+    var version: UUID?
+    var value: CloudValue?
+    var links: [String: URL]?
+    var url: URL?
+    var exists: Bool?
+}
+
+extension WorkspaceAPI {
+    private func assetCall(_ request: AssetRequest) async throws -> AssetResponse {
+        let bytes = try await authenticated("api/inspection-assets", body: JSONEncoder().encode(request), timeout: 100)
+        return try JSONDecoder().decode(AssetResponse.self, from: bytes)
+    }
+
+    private func syncAssets(_ job: Inspection, archive: Archive, readOnly: Bool = false) async throws -> Inspection {
+        guard let account else { throw SyncFailure.access }
+        let link = AssetRequest(op: "read", session: job.id, organizationID: account.organizationID, userID: account.userID)
+        var query = link
+        if (job.profile?.files ?? []).allSatisfy({ FileManager.default.fileExists(atPath: archive.photo($0).path) }) {
+            query.version = job.assetBaseline?.version
+        }
+        let remote = try await assetCall(query)
+        var next = job
+        if let value = remote.value {
+            next.profile = value.profile
+            next.inspector = value.inspector
+        }
+        let direction = try job.assetDirection(version: remote.version, details: remote.value == nil ? nil : CloudDetails(next))
+        if direction == .send {
+            guard !readOnly else { throw SyncFailure.conflict }
+            var change = AssetRequest(op: "save", session: job.id, organizationID: account.organizationID,
+                userID: account.userID, version: remote.version, receipt: job.web?.approval?.id)
+            var files = [PhotoUpload]()
+            for id in job.profile?.files ?? [] {
+                try Task.checkCancellation()
+                if let known = remote.value?.files.first(where: { $0.id == id }) {
+                    files.append(known)
+                    continue
+                }
+                let bytes = try Data(contentsOf: archive.photo(id), options: .mappedIfSafe)
+                let file = PhotoUpload(id: id, size: bytes.count, digest: digest(bytes))
+                let ticket = try await assetCall(AssetRequest(op: "upload", session: job.id, organizationID: account.organizationID,
+                    userID: account.userID, version: remote.version, receipt: change.receipt, file: file))
+                guard ticket.exists == true || ticket.url != nil else { throw SyncFailure.missing }
+                try await sendSigned(ticket.url, data: bytes, type: "image/jpeg")
+                files.append(file)
+            }
+            let details = CloudDetails(job)
+            change.value = CloudValue(inspector: details.inspector, profile: details.profile, files: files)
+            let saved = try await assetCall(change)
+            guard let version = saved.version else { throw SyncFailure.conflict }
+            next = job
+            next.assetBaseline = AssetBaseline(version: version, details: details)
+            return next
+        }
+        guard let value = remote.value, let version = remote.version else { return job }
+        let ids = value.profile?.files ?? []
+        guard ids.count == value.files.count, Set(ids) == Set(value.files.map(\.id)),
+              Set(ids).isDisjoint(with: job.findings.flatMap(\.requiredFiles)) else { throw SyncFailure.conflict }
+        for file in value.files {
+            let url = archive.photo(file.id)
+            if FileManager.default.fileExists(atPath: url.path) {
+                if job.assetBaseline?.version != version {
+                    let existing = try Data(contentsOf: url, options: .mappedIfSafe)
+                    guard digest(existing) == file.digest else { throw SyncFailure.conflict }
+                }
+                continue
+            }
+            let data = try await signedData(remote.links?[file.id.uuidString.lowercased()], size: file.size, hash: file.digest)
+            guard UIImage(data: data) != nil else { throw SyncFailure.missing }
+            try Task.checkCancellation()
+            try data.write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+        }
+        if direction == .keep { next = job }
+        next.assetBaseline = AssetBaseline(version: version, details: CloudDetails(next))
+        return next
     }
 }

@@ -8,6 +8,7 @@ extension Archive {
         draft.id = UUID()
         draft.revisionOf = original.id
         draft.web = nil
+        draft.assetBaseline = nil
         draft.date = Date()
         draft.asset = String(original.asset.prefix(168)) + " (revised)"
         var copies: [URL] = []
