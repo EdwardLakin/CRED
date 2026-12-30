@@ -4,7 +4,7 @@ import XCTest
 final class SpokenInspectionTests: XCTestCase {
     func testHouseReadbackAndSingleCreation() {
         var setup = SpokenInspection()
-        XCTAssertEqual(setup.hear("Hey Vera, start a new house inspection."), .ask("What's the address or property ID?"))
+        XCTAssertEqual(setup.hear("Hey CRED, start a new house inspection."), .ask("What's the address or property ID?"))
         guard case .ask(let prompt) = setup.hear("123 Main Street") else { return XCTFail() }
         XCTAssertTrue(prompt.contains("123 Main Street"))
         XCTAssertEqual(setup.hear("Yes."), .create("House inspection — 123 Main Street"))
@@ -14,7 +14,7 @@ final class SpokenInspectionTests: XCTestCase {
     func testVehicleCorrection() {
         var setup = SpokenInspection()
         let question = SpokenInspection.Outcome.ask("What's the unit number, plate or VIN?")
-        XCTAssertEqual(setup.hear("Vera, begin a vehicle inspection"), question)
+        XCTAssertEqual(setup.hear("CRED, begin a vehicle inspection"), question)
         _ = setup.hear("Unit 12")
         XCTAssertEqual(setup.hear("No"), question)
         _ = setup.hear("Unit 21")
@@ -23,11 +23,11 @@ final class SpokenInspectionTests: XCTestCase {
 
     func testFreeformAndCancellation() {
         var setup = SpokenInspection()
-        _ = setup.hear("Vera, start a new inspection")
+        _ = setup.hear("CRED, start a new inspection")
         _ = setup.hear("solar array")
         _ = setup.hear("Roof B")
         XCTAssertEqual(setup.hear("yes"), .create("Solar array inspection — Roof B"))
-        _ = setup.hear("Vera, start a forklift inspection")
+        _ = setup.hear("CRED, start a forklift inspection")
         _ = setup.hear("FL-4")
         XCTAssertEqual(setup.hear("cancel"), .finish("Setup cancelled."))
         guard case .finish = setup.hear("yes") else { return XCTFail() }

@@ -70,8 +70,8 @@ final class VoiceJournalTests: XCTestCase {
 
     func testWakeWordRequiredAndFixedVoiceDigits() {
         XCTAssertNil(VoiceIntent.parse("new item bathroom", prompted: false))
-        XCTAssertEqual(VoiceIntent.parse("Vera, new item bathroom", prompted: false), .named("bathroom"))
-        XCTAssertEqual(VoiceIntent.parse("Vera", prompted: false), .wake)
+        XCTAssertEqual(VoiceIntent.parse("CRED, new item bathroom", prompted: false), .named("bathroom"))
+        XCTAssertEqual(VoiceIntent.parse("CRED", prompted: false), .wake)
         XCTAssertEqual(VoiceASpokenText.expandDigits("305"), "three zero five")
     }
 }

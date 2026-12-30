@@ -118,12 +118,14 @@ struct Dashboard: View {
     @State private var query = ""
     @State private var filter = InspectionFilter.drafts
     @State private var settings = false
+    @State private var resumeAfterSettings = false
     @State private var preferences = Preferences()
     @AppStorage("cred.defaultInspector") private var defaultInspector = ""
 
     private func load() {
         do {
             preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
+            command.configureVoice(preferences.voiceSettings)
             jobs = try archive.load()
             var loaded = jobs
             for job in jobs { try? archive.flushVoiceJournal(job.id, jobs: &loaded) }
@@ -158,7 +160,7 @@ struct Dashboard: View {
         guard canStartByVoice else { throw CocoaError(.userCancelled) }
         var setup = InspectionSetup()
         setup.inspector = preferences.inspector
-        var profile = AssetProfile.launch(title)
+        var profile = AssetProfile.launch(title, wake: command.wake)
         // The multi-turn confirmation supplies a display title instead of a command.
         if profile == nil, let split = title.range(of: " inspection — ") {
             let kind = String(title[..<split.lowerBound])
@@ -193,7 +195,11 @@ struct Dashboard: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                HomeHeader(settings: { settings = true }).disabled(!ready)
+                HomeHeader(settings: {
+                    resumeAfterSettings = command.handsFree
+                    command.stop()
+                    settings = true
+                }).disabled(!ready)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Inspections").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -218,8 +224,8 @@ struct Dashboard: View {
                                     Image(systemName: command.handsFree ? "waveform.and.mic" : "mic.slash")
                                         .foregroundStyle(command.handsFree ? Color.green : Color.credMuted)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(command.handsFree ? "Hands-free voice on" : "Hands-free voice paused").font(.subheadline.bold())
-                                        Text(command.status.isEmpty || command.status == AssistantWake.listening ? "Say “\(AssistantWake.greeting), start a new house inspection”" : command.status)
+                                        Text(command.handsFree ? "CRED Voice on" : "CRED Voice paused").font(.subheadline.bold())
+                                        Text(command.status.isEmpty || command.status == command.wake.listening ? "Say “\(command.wake.greeting), start a new house inspection”" : command.status)
                                             .font(.caption).foregroundStyle(Color.credMuted).lineLimit(2)
                                     }
                                     Spacer()
@@ -327,7 +333,12 @@ struct Dashboard: View {
                         if jobs.contains(where: { $0.needsSync }) { sync.refresh.invalidate() }
                     }
                 }
-                .fullScreenCover(isPresented: $settings) {
+                .fullScreenCover(isPresented: $settings, onDismiss: {
+                    command.configureVoice(preferences.voiceSettings)
+                    if resumeAfterSettings { autoVoiceAttempted = false }
+                    resumeAfterSettings = false
+                    autoArmVoice()
+                }) {
                     CredSettings(draft: preferences, persistTemplates: { templates in
                         var next = preferences
                         next.templates = templates
@@ -360,7 +371,7 @@ struct Dashboard: View {
     }
 
     private func autoArmVoice() {
-        guard account != nil, ready, preferences.voice, !sync.blocked, !autoVoiceAttempted, phase == .active else { return }
+        guard !settings, account != nil, ready, preferences.voice, !sync.blocked, !autoVoiceAttempted, phase == .active else { return }
         autoVoiceAttempted = true
         command.arm()
     }

@@ -43,7 +43,12 @@ struct Preferences: Codable, Equatable {
     var inspector = ""
     var signature: Data?
     var voice = true
-    var wake = WakeWord.cred
+    var wake = WakeWord.cred // Retain the legacy Codable key.
+    var assistantName: String?
+    var conversationSeconds: Int?
+    var voiceSettings: AssistantWake {
+        AssistantWake(assistantName ?? "", seconds: conversationSeconds ?? 5)
+    }
     var appearance = Appearance.system
     var templates: [Checklist] = []
     var designs: [String: ReportDesign]?

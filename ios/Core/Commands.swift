@@ -1,35 +1,58 @@
 import Foundation
 
-enum AssistantWake {
-    static let name = "Vera"
-    static let greeting = "Hey \(name)"
-    static let listening = "Listening for \(name)…"
+struct AssistantWake: Equatable {
+    static let windows = [5, 10, 15, 30]
+    let name: String
+    let seconds: Int
+    var greeting: String { "Hey \(name)" }
+    var listening: String { "Listening for \(name)…" }
+
+    static func valid(_ name: String) -> Bool {
+        let words = name.split(whereSeparator: { $0.isWhitespace })
+        guard (2...32).contains(name.count), (1...3).contains(words.count),
+              !["hey", "yes", "no", "stop", "cancel", "confirm", "save", "start", "add", "take", "new", "go", "end", "read", "mark", "set", "change", "next", "discard", "begin", "create", "move", "what", "that's"].contains(words.first?.lowercased() ?? "") else { return false }
+        return words.allSatisfy { word in
+            word.first?.isLetter == true && word.last?.isLetter == true &&
+                word.allSatisfy { $0.isLetter || "-'’".contains($0) }
+        }
+    }
+
+    init(_ raw: String = "", seconds: Int = 5) {
+        let clean = raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        name = Self.valid(clean) ? clean : "CRED"
+        self.seconds = Self.windows.contains(seconds) ? seconds : 5
+    }
+
     static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
 
     // nil means no wake phrase. An empty remainder means wake alone.
-    static func remainder(_ text: String) -> String? {
-        var words = text.trimmingCharacters(in: trim)[...]
-        if words.prefix(3).lowercased() == "hey" {
+    func remainder(_ text: String) -> String? {
+        var words = text.trimmingCharacters(in: Self.trim)[...]
+        if words.prefix(3).lowercased() == "hey", words.dropFirst(3).first.map({ $0.isWhitespace || $0 == "," }) == true {
             words = words.dropFirst(3)
-            guard let separator = words.first, separator.isWhitespace || separator == "," else { return nil }
             words = words.drop(while: { $0.isWhitespace || $0 == "," })
         }
-        guard words.prefix(name.count).lowercased() == name.lowercased() else { return nil }
-        let tail = words.dropFirst(name.count)
-        if let next = tail.first, !next.isWhitespace && !",.!?:;–—".contains(next) { return nil }
-        return String(tail).trimmingCharacters(in: trim)
+        for part in name.split(separator: " ") {
+            let actual = String(words.prefix(part.count)).replacingOccurrences(of: "’", with: "'")
+            guard actual.lowercased() == String(part).replacingOccurrences(of: "’", with: "'").lowercased() else { return nil }
+            words = words.dropFirst(part.count)
+            if words.first?.isWhitespace == true {
+                words = words.drop(while: { $0.isWhitespace })
+            } else if let first = words.first, !",.!?:;–—".contains(first) { return nil }
+        }
+        return String(words).trimmingCharacters(in: Self.trim)
     }
 }
 
 enum VoiceIntent: Equatable {
     case wake, stop, next, confirm, cancel, photo, named(String), new(String), append(String), area(String), rating(Severity), readLast, unknown
 
-    static func parse(_ input: String, prompted: Bool) -> Self? {
+    static func parse(_ input: String, prompted: Bool, wake: AssistantWake = AssistantWake()) -> Self? {
         let trim = AssistantWake.trim
         let phrase = input.trimmingCharacters(in: trim)
         guard !phrase.isEmpty else { return nil }
         let words: String
-        if let body = AssistantWake.remainder(phrase) {
+        if let body = wake.remainder(phrase) {
             words = body
         } else {
             guard prompted, !phrase.lowercased().hasPrefix("hey ") else { return nil }
@@ -77,5 +100,19 @@ struct VoiceInterruption {
     mutating func end(allowed: Bool) -> Bool {
         defer { pending = false }
         return pending && allowed
+    }
+}
+
+struct WakeTrial: Equatable {
+    let wake: AssistantWake
+    private(set) var attempts = 0
+    private(set) var matches = 0
+    private(set) var lastMatch = false
+
+    mutating func score(_ speech: String) {
+        guard attempts < 3 else { return }
+        attempts += 1
+        lastMatch = wake.remainder(speech) != nil
+        if lastMatch { matches += 1 }
     }
 }

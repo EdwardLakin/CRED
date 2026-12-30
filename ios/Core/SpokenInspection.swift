@@ -11,12 +11,12 @@ struct SpokenInspection {
     private var stage = Stage.idle
     private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
 
-    static func body(_ speech: String) -> String {
-        AssistantWake.remainder(speech) ?? speech.trimmingCharacters(in: trim)
+    static func body(_ speech: String, wake: AssistantWake = AssistantWake()) -> String {
+        wake.remainder(speech) ?? speech.trimmingCharacters(in: trim)
     }
 
-    static func requestedType(_ speech: String) -> String? {
-        var words = body(speech).lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    static func requestedType(_ speech: String, wake: AssistantWake = AssistantWake()) -> String? {
+        var words = body(speech, wake: wake).lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if words.first == "please" { words.removeFirst() }
         guard let verb = words.first, ["start", "begin", "create", "new"].contains(verb),
               words.last == "inspection" else { return nil }
@@ -42,8 +42,8 @@ struct SpokenInspection {
         return .ask("What name, location, unit or serial number identifies this \(type)?")
     }
 
-    mutating func hear(_ speech: String) -> Outcome {
-        let text = Self.body(speech)
+    mutating func hear(_ speech: String, wake: AssistantWake = AssistantWake()) -> Outcome {
+        let text = Self.body(speech, wake: wake)
         let response = text.lowercased()
         if ["cancel", "never mind", "nevermind", "cancel inspection", "cancel setup"].contains(response) {
             stage = .idle
@@ -54,11 +54,11 @@ struct SpokenInspection {
             stage = .idle
             return .create(text)
         }
-        if let type = Self.requestedType(speech) { return identify(type) }
+        if let type = Self.requestedType(speech, wake: wake) { return identify(type) }
         switch stage {
         case .idle:
             if text.isEmpty { return identify("") }
-            return .finish("Say \(AssistantWake.name), start a new inspection, or open an existing report.")
+            return .finish("Say \(wake.name), start a new inspection, or open an existing report.")
         case .type:
             let command = "Start " + text
             if let profile = AssetProfile.launch(command), !profile.populated.isEmpty {
