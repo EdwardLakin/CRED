@@ -209,7 +209,7 @@ struct Dashboard: View {
                                     Image(systemName: "chevron.right")
                                 }.font(.subheadline).foregroundStyle(Color.credBlue)
                             }
-                            if let account, !sync.blocked, let usage = sync.allowance, usage.matches(account) {
+                            if let account, !sync.blocked, let usage = sync.allowance, usage.matches(user: account.userID, organization: account.organizationID) {
                                 if usage.plan == "free" { ReportBalance(usage: usage) }
                                 else if usage.plan == "pro" { Text("CRED Pro").font(.headline) }
                             }
