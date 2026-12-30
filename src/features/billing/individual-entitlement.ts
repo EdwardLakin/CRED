@@ -10,7 +10,7 @@ export function getReportLimitMessage(error: { code?: string; message: string })
   return isFreeReportLimitError(error) ? FREE_REPORT_LIMIT_MESSAGE : error.message
 }
 
-export function summarizeIndividualEntitlement(freeReportsUsed: number, proAccessUntil: string | null, now = new Date()) {
+export function summarizeIndividualEntitlement(freeReportsUsed: number, proAccessUntil: string | null, now = new Date(), preview = false) {
   const remaining = Math.max(0, FREE_REPORT_LIMIT - freeReportsUsed)
   const pro = proAccessUntil !== null && Date.parse(proAccessUntil) > now.getTime()
   return {
@@ -20,6 +20,7 @@ export function summarizeIndividualEntitlement(freeReportsUsed: number, proAcces
     freeReportsRemaining: remaining,
     freeReportLimit: FREE_REPORT_LIMIT,
     proAccessUntil,
-    canFinalizeNewReport: pro || remaining > 0,
+    preview,
+    canFinalizeNewReport: preview || pro || remaining > 0,
   }
 }

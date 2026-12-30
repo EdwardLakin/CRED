@@ -1,3 +1,4 @@
+import { ReportUsage } from '@/features/billing/ReportUsage'
 import Link from 'next/link'
 import { signedArchive } from '@/features/ios/signed'
 import { redirect } from 'next/navigation'
@@ -105,6 +106,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         <p className="success">That internal admin area is hidden from normal capture work. Start or continue a session below.</p>
       ) : null}
 
+      <ReportUsage workspace={{ supabase, profile }}  />
       <div className="page-actions">
         <Link className="button button-secondary touch-target" href="/dashboard/sessions?filter=completed">Inspection archive</Link>
         <Link className="button button-secondary touch-target" href="/dashboard/profile">My profile</Link>

@@ -4,11 +4,11 @@ import { normalizeBillingPlan, type OrganizationPlan } from '@/lib/stripe'
 export type OrganizationBillingFields = Pick<
   Database['public']['Tables']['organizations']['Row'],
   'plan' | 'subscription_status' | 'trial_ends_at'
-> & { personalPreview?: boolean }
+> & { individualAccount?: boolean }
 
 export type OrganizationBillingAccess = {
   hasAccess: boolean
-  reason: 'personal_preview' | 'active_subscription' | 'trial_valid' | 'trial_expired' | 'subscription_inactive'
+  reason: 'individual_account' | 'active_subscription' | 'trial_valid' | 'trial_expired' | 'subscription_inactive'
   isTrialing: boolean
   trialExpired: boolean
   needsCheckout: boolean
@@ -40,8 +40,8 @@ export function getOrganizationBillingAccess(
   const hasValidTrial = isTrialing && !trialExpired
   const plan = normalizeBillingPlan(organization.plan)
 
-  if (organization.personalPreview) {
-    return { hasAccess: true, reason: 'personal_preview', isTrialing: false,
+  if (organization.individualAccount) {
+    return { hasAccess: true, reason: 'individual_account', isTrialing: false,
       trialExpired: false, needsCheckout: false, plan }
   }
 

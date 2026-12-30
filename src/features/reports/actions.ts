@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 
 import { requireActiveBillingAccess } from '@/features/billing'
-import { getReportLimitMessage } from '@/features/billing/individual-entitlement'
+import { getReportLimitMessage, isFreeReportLimitError } from '@/features/billing/individual-entitlement'
 import { requireSessionWorkspace } from '@/features/sessions/data'
 import {
   invalidateReportApproval,
@@ -721,9 +721,11 @@ export async function markReportReviewed(sessionId: string, formData: FormData) 
     .eq('organization_id', profile.organization_id)
 
   if (error) {
+    if (isFreeReportLimitError(error)) redirect('/dashboard/upgrade?draft=' + session.id)
     redirect(getSessionStepRedirectPath(session.id, 'approve', { error: getReportLimitMessage(error) }))
   }
 
+  revalidatePath('/dashboard')
   await appendDiagnosticReportApprovedAuditEvent(session.id)
 
   revalidatePath(`/dashboard/sessions/${session.id}`)
@@ -1745,6 +1747,7 @@ export async function approveAiReportDraft(draftId: string) {
     .eq('organization_id', profile.organization_id)
 
   if (approveError) {
+    if (isFreeReportLimitError(approveError)) redirect('/dashboard/upgrade?draft=' + session.id)
     redirect(getReportRedirectPath(session.id, { error: getReportLimitMessage(approveError) }))
   }
 
@@ -1759,6 +1762,7 @@ export async function approveAiReportDraft(draftId: string) {
     .eq('organization_id', profile.organization_id)
 
   if (sessionUpdateError) {
+    if (isFreeReportLimitError(sessionUpdateError)) redirect('/dashboard/upgrade?draft=' + session.id)
     redirect(getReportRedirectPath(session.id, { error: getReportLimitMessage(sessionUpdateError) }))
   }
 
@@ -1776,5 +1780,6 @@ export async function approveAiReportDraft(draftId: string) {
 
   revalidatePath(`/dashboard/sessions/${session.id}`)
   revalidatePath(`/dashboard/sessions/${session.id}/report`)
+  revalidatePath('/dashboard')
   redirect(getReportRedirectPath(session.id, { approved_draft: 1 }))
 }
