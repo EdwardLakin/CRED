@@ -591,7 +591,7 @@ struct Workspace: View {
     // deferred to the dashboard so a remote update never replaces an open editor.
     private var pendingSync: Inspection? {
         guard !showingAssets, account != nil, checked, phase == .active, editing == nil, recovered == nil,
-              spokenItem == nil, !waitingForUnlock, !snap, job.needsSync, !job.findings.isEmpty else { return nil }
+              spokenItem == nil, !waitingForUnlock, !snap, job.needsSync, (!job.findings.isEmpty || job.assetPending) else { return nil }
         return job
     }
 
