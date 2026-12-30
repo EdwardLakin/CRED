@@ -62,7 +62,7 @@ extension FieldReliabilityTests {
 
     func testGroupedPhotoVoiceAndSignoffBoundaries() {
         XCTAssertEqual(VoiceIntent.parse("Hey CRED, add another photo to this item.", prompted: false), .photo)
-        XCTAssertEqual(VoiceIntent.parse("Hey Inspector, add another picture", prompted: false, wake: .inspector), .photo)
+        XCTAssertEqual(VoiceIntent.parse("Hey Inspector, add another picture", prompted: false, wake: AssistantWake("Inspector")), .photo)
         XCTAssertNil(VoiceIntent.parse("Hey credit, save item", prompted: false))
         XCTAssertNil(VoiceIntent.parse("Add another photo", prompted: false))
         for command in ["sign", "approve", "send report", "export PDF", "approve and export"] {
