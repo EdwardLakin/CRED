@@ -125,7 +125,7 @@ struct Dashboard: View {
     private func load() {
         do {
             preferences = try archive.loadPreferences(defaultInspector: account == nil ? defaultInspector : "")
-            command.configureVoice(preferences.voiceSettings)
+            command.configureVoice(preferences.voiceSettings, speech: preferences.speechOptions ?? SpeechOptions())
             jobs = try archive.load()
             var loaded = jobs
             for job in jobs { try? archive.flushVoiceJournal(job.id, jobs: &loaded) }
@@ -334,7 +334,7 @@ struct Dashboard: View {
                     }
                 }
                 .fullScreenCover(isPresented: $settings, onDismiss: {
-                    command.configureVoice(preferences.voiceSettings)
+                    command.configureVoice(preferences.voiceSettings, speech: preferences.speechOptions ?? SpeechOptions())
                     if resumeAfterSettings { autoVoiceAttempted = false }
                     resumeAfterSettings = false
                     autoArmVoice()

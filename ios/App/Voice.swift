@@ -54,7 +54,10 @@ final class Voice: ObservableObject {
     @Published private(set) var wake = AssistantWake()
     @Published private(set) var trial: WakeTrial?
 
-    func configureVoice(_ value: AssistantWake) {
+    private var speech = SpeechOptions()
+
+    func configureVoice(_ value: AssistantWake, speech: SpeechOptions) {
+        self.speech = speech
         guard wake != value else { return }
         wake = value
         if handsFree && engine?.isRunning == true { resetToWake() }
@@ -451,9 +454,10 @@ final class Voice: ObservableObject {
         status = reply
         let current = cycle
         renderTask?.cancel()
+        let options = speech
         renderTask = Task { [weak self] in
             do {
-                let samples = try await VoiceARenderer.shared.render(String(reply.prefix(220)))
+                let samples = try await VoiceARenderer.shared.render(String(reply.prefix(220)), options: options)
                 guard let self, !Task.isCancelled, self.cycle == current, let player = self.player,
                       self.engine?.isRunning == true,
                       let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),

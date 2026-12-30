@@ -1,6 +1,7 @@
 import SwiftUI
 import PencilKit
 import PhotosUI
+import AVFoundation
 
 struct CredSettings: View {
     @Environment(\.dismiss) private var dismiss
@@ -189,6 +190,8 @@ private struct VoicePreferences: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Binding var draft: Preferences
+    @State private var speech = SpeechOptions()
+    @StateObject private var preview = SpeechPreview()
     @StateObject private var tester = Voice()
     @State private var name = ""
     @State private var seconds = 5
@@ -236,6 +239,9 @@ private struct VoicePreferences: View {
                     Label(tester.recording ? "Stop test" : "Test wake word", systemImage: tester.recording ? "stop.circle" : "mic.circle")
                 }.disabled(!valid || phase != .active)
             }
+            .disabled(preview.active)
+            SpeechControls(speech: $speech, preview: preview)
+                .disabled(tester.recording)
             Section("Conversation window") {
                 Picker("Listen after a reply", selection: $seconds) {
                     ForEach(AssistantWake.windows, id: \.self) { Text("\($0)s").tag($0) }
@@ -244,6 +250,7 @@ private struct VoicePreferences: View {
             }
             Section {
                 Button("Apply to settings") {
+                    draft.speechOptions = speech
                     draft.assistantName = choice.name
                     draft.conversationSeconds = choice.seconds
                     dismiss()
@@ -255,13 +262,129 @@ private struct VoicePreferences: View {
         .navigationTitle("CRED Voice")
         .onAppear {
             guard !loaded else { return }
+            speech = draft.speechOptions ?? SpeechOptions()
             name = draft.voiceSettings.name
             seconds = draft.voiceSettings.seconds
             loaded = true
         }
-        .onDisappear { tester.stop() }
+        .onDisappear { preview.stop(); tester.stop() }
         .onChange(of: phase) { _, next in
+            if next != .active { preview.stop() }
             if next == .background && tester.recording { tester.stop("Test stopped") }
+        }
+    }
+}
+
+@MainActor
+private final class SpeechPreview: ObservableObject {
+    @Published private(set) var active = false
+    @Published var error = ""
+    private var engine: AVAudioEngine?
+    private var task: Task<Void, Never>?
+    private var generation = UUID()
+
+    func stop() {
+        generation = UUID()
+        task?.cancel()
+        task = nil
+        if let engine {
+            engine.stop()
+            self.engine = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        active = false
+    }
+
+    func play(_ text: String, options: SpeechOptions) {
+        stop()
+        let token = generation
+        active = true
+        error = ""
+        task = Task { [weak self] in
+            do {
+                let samples = try await VoiceARenderer.shared.render(text, options: options)
+                guard let self, token == self.generation, !Task.isCancelled else { return }
+                guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+                      let channel = buffer.floatChannelData?[0] else { throw CocoaError(.fileReadCorruptFile) }
+                buffer.frameLength = buffer.frameCapacity
+                samples.withUnsafeBufferPointer { source in
+                    if let base = source.baseAddress { channel.update(from: base, count: samples.count) }
+                }
+                let engine = AVAudioEngine()
+                self.engine = engine
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio)
+                try session.setActive(true)
+                let player = AVAudioPlayerNode()
+                engine.attach(player)
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+                try engine.start()
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, token == self.generation else { return }
+                        self.stop()
+                    }
+                }
+                player.play()
+            } catch {
+                guard let self, token == self.generation else { return }
+                self.stop()
+                self.error = "Couldn’t play the preview. Try a shorter phrase."
+            }
+        }
+    }
+}
+
+private struct SpeechControls: View {
+    @Binding var speech: SpeechOptions
+    @ObservedObject var preview: SpeechPreview
+    @State private var written = ""
+    @State private var spoken = ""
+    @State private var sample = "Photo added. Another photo, add note, or save item?"
+
+    var body: some View {
+        Section("Speaking style") {
+            Picker("Replies", selection: $speech.concise) {
+                Text("Conversational").tag(false)
+                Text("Concise").tag(true)
+            }.pickerStyle(.segmented)
+            LabeledContent("Speaking speed", value: speech.speed.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $speech.speed, in: 0.8...1.2, step: 0.05) { Text("Speaking speed") }
+            TextField("Preview phrase", text: $sample, axis: .vertical).lineLimit(1...4)
+            Button(preview.active ? "Stop preview" : "Preview voice") {
+                if preview.active { preview.stop() }
+                else { preview.play(String(sample.trimmed.prefix(200)), options: speech) }
+            }.disabled(!preview.active && sample.trimmed.isEmpty)
+            if !preview.error.isEmpty { Text(preview.error).foregroundStyle(.red) }
+        }
+        Section {
+            ForEach(speech.pronunciations.keys.sorted(), id: \.self) { key in
+                HStack {
+                    Button { sample = key; preview.play(key, options: speech) } label: {
+                        Label(key + " → " + (speech.pronunciations[key] ?? ""), systemImage: "speaker.wave.2")
+                    }
+                    Spacer()
+                    Button(role: .destructive) { speech.pronunciations[key] = nil } label: {
+                        Image(systemName: "trash").accessibilityLabel("Remove " + key)
+                    }
+                }.buttonStyle(.borderless)
+            }
+            TextField("Written term, e.g. ID", text: $written).autocorrectionDisabled()
+            TextField("Say as, e.g. eye dee", text: $spoken).autocorrectionDisabled()
+            Button("Save pronunciation") {
+                let term = written.trimmed
+                if let old = speech.pronunciations.keys.first(where: { $0.lowercased() == term.lowercased() }) {
+                    speech.pronunciations[old] = nil
+                }
+                speech.pronunciations[term] = spoken.trimmed
+                sample = term
+                written = ""
+                spoken = ""
+            }.disabled(!(1...48).contains(written.trimmed.count) || !(1...72).contains(spoken.trimmed.count)
+                       || speech.pronunciations.count >= 50)
+        } header: { Text("Pronunciation dictionary") } footer: {
+            Text("Up to 50 terms on this device. Tap a saved term to hear it. Pronunciations change speech only.")
         }
     }
 }
