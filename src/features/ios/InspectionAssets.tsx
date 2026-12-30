@@ -1,5 +1,5 @@
 'use client'
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 
 type Media={id:string;size:number;digest:string}
 type Details={kind:string;fields:Record<string,string>;cover?:string;labels:string[];compact:boolean;appendix:boolean;summary:string;pendingSetup:false}
@@ -22,6 +22,11 @@ export function InspectionAssets({session,userID,organizationID}:Scope){
   const [busy,working]=useState(false)
   const [message,show]=useState('')
   const [name,rename]=useState('')
+  const localLinks=useRef(new Set<string>())
+  useEffect(()=>{
+    const urls=localLinks.current
+    return ()=>{for(const link of urls)URL.revokeObjectURL(link)}
+  },[])
   const [pending,stage]=useState<Record<string,File>>({})
   useEffect(()=>{
     let active=true
@@ -40,8 +45,10 @@ export function InspectionAssets({session,userID,organizationID}:Scope){
     if(!file)return
     if(file.type!=='image/jpeg'||file.size>16777216){show('Choose a JPEG up to 16 MB.');return}
     const id=crypto.randomUUID()
+    const url=URL.createObjectURL(file)
+    localLinks.current.add(url)
     stage({...pending,[id]:file})
-    set({...state,links:{...state.links,[id]:URL.createObjectURL(file)},value:{...value,
+    set({...state,links:{...state.links,[id]:url},value:{...value,
       profile:cover?{...profile,cover:id}:{...profile,labels:[...profile.labels,id]}}})
   }
   const {version}=state
@@ -60,10 +67,20 @@ export function InspectionAssets({session,userID,organizationID}:Scope){
           throw Error('Photo upload failed. Retry saving.')
         files.push(meta)
       }
-      await call(scope,'save',{version,value:{...value,profile,files}})
-      const saved=await call<Snapshot>(scope,'read')
-      Object.keys(pending).forEach(id=>URL.revokeObjectURL(state.links[id]))
-      stage({});set(saved);show('Saved to CRED.')
+      const committed={...value,profile,files}
+      const ack=await call<{version:string}>(scope,'save',{version,value:committed})
+      // The write is durable even if fetching fresh signed URLs fails.
+      stage({})
+      set({...state,version:ack.version,value:committed})
+      show('Saved to CRED.')
+      try{
+        const refreshed=await call<Snapshot>(scope,'read')
+        set(refreshed)
+        for(const url of localLinks.current)URL.revokeObjectURL(url)
+        localLinks.current.clear()
+      }catch{
+        show('Saved to CRED. Refresh to renew photo links when online.')
+      }
     }catch(e){show(e instanceof Error?e.message:'Save failed.')}finally{working(false)}
   }
   return <details className="card no-print" style={{marginBlock:16,padding:16}}>
