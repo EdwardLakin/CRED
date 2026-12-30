@@ -139,6 +139,28 @@ struct DesignScreen: View {
                                 Image(systemName: "arrow.up.right.and.arrow.down.left").padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
                             }
                     }
+                    Text("Report presets").font(.title2.bold())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(ReportDesign.presets.indices, id: \.self) { index in
+                                let preset = ReportDesign.presets[index]
+                                Button {
+                                    var value = current
+                                    value.theme = preset.1.theme
+                                    value.accent = preset.1.accent
+                                    value.layout = preset.1.layout
+                                    value.columns = preset.1.columns
+                                    design.wrappedValue = value
+                                } label: {
+                                    VStack {
+                                        Paper(design: preset.1, business: draft.business, compact: true)
+                                            .frame(width: 112, height: 140).clipped()
+                                        Text(preset.0).font(.caption.bold())
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Text("Theme").font(.title2.bold())
                     themes
                     Text("Accent color").font(.title2.bold())

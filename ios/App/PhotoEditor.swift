@@ -105,6 +105,9 @@ private struct MarkupSheet: View {
     @State private var pad = PKCanvasView()
     @State private var error = ""
     @State private var ink = UIColor.systemRed
+    @State private var thickness = 4.0
+    @State private var tool = "Pen"
+    @State private var clear = false
     @State private var originalSize: CGSize?
 
     var body: some View {
@@ -113,7 +116,7 @@ private struct MarkupSheet: View {
                 VStack {
                     ZStack {
                         Image(uiImage: image).resizable()
-                        InkLayer(pad: pad, ink: ink)
+                        InkLayer(pad: pad, ink: ink, tool: tool, thickness: thickness)
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                                 if let old = originalSize, old.width > 0, size.width > 0 {
                                     let factor = size.width / old.width
@@ -123,12 +126,26 @@ private struct MarkupSheet: View {
                             }
                     }.aspectRatio(image.size.width / image.size.height, contentMode: .fit)
                     Text(error).foregroundStyle(.red)
-                    AdaptiveRow {
-                        Button("Red") { ink = .systemRed }
-                        Button("Yellow") { ink = .systemYellow }
-                        Button("Undo") { pad.undoManager?.undo() }
-                        Button("Clear") { pad.drawing = PKDrawing() }
-                    }.buttonStyle(.bordered)
+                    VStack(spacing: 10) {
+                        Picker("Markup tool", selection: $tool) {
+                            ForEach(["Pen", "Highlight", "Erase"], id: \.self) { Text($0) }
+                        }.pickerStyle(.segmented)
+                        HStack {
+                            ColorPicker("Colour", selection: Binding(get: { Color(uiColor: ink) },
+                                set: { ink = UIColor($0) }), supportsOpacity: false).labelsHidden()
+                            Slider(value: $thickness, in: 2...16, step: 1).accessibilityLabel("Line width")
+                            Text("\(Int(thickness)) pt").font(.caption.monospacedDigit())
+                        }.disabled(tool == "Erase")
+                        HStack {
+                            Button { pad.undoManager?.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                            Button { pad.undoManager?.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                            Spacer()
+                            Button("Clear", role: .destructive) { clear = true }
+                        }.buttonStyle(.bordered)
+                    }.padding(.horizontal)
+                    .confirmationDialog("Clear all new marks?", isPresented: $clear) {
+                        Button("Clear marks", role: .destructive) { pad.drawing = PKDrawing() }
+                    }
                 }
                 .navigationTitle("Markup").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -162,6 +179,8 @@ private struct MarkupSheet: View {
 private struct InkLayer: UIViewRepresentable {
     let pad: PKCanvasView
     let ink: UIColor
+    let tool: String
+    let thickness: Double
     func makeUIView(context: Context) -> PKCanvasView {
         pad.backgroundColor = .clear
         pad.isOpaque = false
@@ -170,6 +189,10 @@ private struct InkLayer: UIViewRepresentable {
         return pad
     }
     func updateUIView(_ view: PKCanvasView, context: Context) {
-        view.tool = PKInkingTool(.pen, color: ink, width: 4)
+        switch tool {
+        case "Erase": view.tool = PKEraserTool(.vector)
+        case "Highlight": view.tool = PKInkingTool(.marker, color: ink, width: CGFloat(thickness) * 3)
+        default: view.tool = PKInkingTool(.pen, color: ink, width: CGFloat(thickness))
+        }
     }
 }

@@ -60,6 +60,27 @@ struct NewInspectionScreen: View {
                             templateCard(.general, title: "General")
                             templateCard(.forklift, title: "Forklift")
                         }
+                        Menu {
+                            ForEach(Checklist.starters) { sample in
+                                Button(sample.name) {
+                                    setup.template = .general
+                                    setup.checklist = sample
+                                }
+                            }
+                        } label: {
+                            Label("Starter checklists", systemImage: "checklist").foregroundStyle(Color.credBlue)
+                                .frame(maxWidth: .infinity, alignment: .leading).reportCard()
+                        }
+                        if let list = setup.checklist {
+                            DisclosureGroup(list.name) {
+                                ForEach(list.sections) { section in
+                                    Text(section.name + " · " + section.items)
+                                        .frame(maxWidth: .infinity, alignment: .leading).font(.footnote)
+                                }
+                                Text("Observation guide only. Use the required official form for regulated inspections.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         if !templates.isEmpty {
                             Menu {
                                 ForEach(templates) { template in
@@ -70,7 +91,7 @@ struct NewInspectionScreen: View {
                                 }
                             } label: {
                                 HStack {
-                                    Label(setup.checklist?.name ?? "My templates", systemImage: "square.3.layers.3d")
+                                    Label("My templates", systemImage: "square.3.layers.3d")
                                     Spacer()
                                     Image(systemName: "chevron.up.chevron.down")
                                 }.foregroundStyle(Color.credBlue).reportCard()
