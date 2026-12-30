@@ -74,7 +74,7 @@ struct Dashboard: View {
     @State private var ready = false
     @State private var failure = ""
     @State private var query = ""
-    @State private var filter = InspectionFilter.all
+    @State private var filter = InspectionFilter.drafts
     @State private var settings = false
     @State private var preferences = Preferences()
     @AppStorage("cred.defaultInspector") private var defaultInspector = ""
@@ -138,7 +138,7 @@ struct Dashboard: View {
             preferences.inspector = job.inspector
         }
         query = ""
-        filter = .all
+        filter = .drafts
         path = [.workspace(job.id)]
     }
 
@@ -154,10 +154,10 @@ struct Dashboard: View {
                                 HStack {
                                     if sync.running && sync.message != "Workspace synced" { ProgressView().controlSize(.small) }
                                     else { Image(systemName: account == nil ? "iphone" : "icloud") }
-                                    Text(account == nil ? "Saved on this device" : (sync.message.isEmpty ? "Saved locally" : sync.message))
+                                    Text(account == nil ? "Sign in to CRED" : (sync.message.isEmpty ? "Saved locally" : sync.message))
                                         .lineLimit(2)
                                     Spacer()
-                                    Text(account == nil ? "Connect" : "Sync")
+                                    Text(account == nil ? "Sign in" : "Account")
                                     Image(systemName: "chevron.right")
                                 }.font(.subheadline).foregroundStyle(Color.credBlue)
                             }
@@ -325,7 +325,7 @@ struct Dashboard: View {
         }.reportCard()
         Picker("Inspection status", selection: $filter) {
             ForEach(InspectionFilter.allCases, id: \.self) { option in
-                Text(option.rawValue).tag(option)
+                Text(option == .approved ? "Archive" : option == .drafts ? "Active" : "All").tag(option)
             }
         }.pickerStyle(.segmented)
     }
@@ -378,7 +378,7 @@ struct Dashboard: View {
                     .font(.title2).foregroundStyle(Color.credBlue).frame(width: 44, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.headline)
-                    Text(approved ? (sync.cached.contains(row.id) ? "Approved · Available offline" : "Approved · View PDF online") : "Draft · Download and open")
+                    Text(row.signed == true ? "Signed · Download and open" : approved ? (sync.cached.contains(row.id) ? "Approved · Available offline" : "Approved · View PDF online") : "Draft · Download and open")
                         .font(.subheadline).foregroundStyle(Color.credMuted)
                 }
                 Spacer()
@@ -407,7 +407,7 @@ struct Dashboard: View {
                     } else { throw SyncFailure.missing }
                     if action.device { try store.insert(draft, into: &localJobs) }
                     else { try store.insert(draft, into: &jobs) }
-                    filter = .all
+                    filter = .drafts
                     query = ""
                     path = [action.device ? .device(draft.id) : .workspace(draft.id)]
                 } else {

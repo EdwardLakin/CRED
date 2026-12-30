@@ -27,6 +27,7 @@ struct WorkspaceRoot: View {
 }
 
 private struct WebLogin: UIViewRepresentable {
+    var destination = "sign-in"
     let verify: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
@@ -39,7 +40,7 @@ private struct WebLogin: UIViewRepresentable {
                 verify()
             }
         }
-        web.load(URLRequest(url: WorkspaceAPI.site.appendingPathComponent("sign-in")))
+        web.load(URLRequest(url: WorkspaceAPI.site.appendingPathComponent(destination)))
         return web
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
@@ -262,6 +263,7 @@ struct SyncPanel: View {
     @State private var finals: [SessionChoice]?
     @State private var resolve = false
     @State private var login = false
+    @State private var loginOffered = false
     @State private var candidate: LinkedWorkspace?
     @State private var errorText = ""
     @State private var pending = false
@@ -292,6 +294,10 @@ struct SyncPanel: View {
             List {
                 if let account {
                     Section(account.name) {
+                        NavigationLink {
+                            WebLogin(destination: "dashboard/profile", verify: {})
+                                .navigationTitle("My profile").navigationBarTitleDisplayMode(.inline)
+                        } label: { Label("My profile", systemImage: "person.crop.circle") }
                         Text(sync.message)
                         Text("Keep CRED open to sync evidence and signed PDFs. Return to the dashboard for web changes. Web reports still need their own approval.")
                             .font(.footnote)
@@ -355,7 +361,7 @@ struct SyncPanel: View {
                         }
                     }
                     Section {
-                        Button("Disconnect workspace", role: .destructive) {
+                        Button("Sign out of CRED", role: .destructive) {
                             pending = true
                             Task {
                                 let store = WKWebsiteDataStore.default()
@@ -379,7 +385,8 @@ struct SyncPanel: View {
                     Button("Sign in to CRED") { login = true }
                 }
             }.disabled(sync.running || pending)
-                .navigationTitle("Workspace sync").navigationBarTitleDisplayMode(.inline)
+                .onAppear { if !loginOffered && account == nil { loginOffered = true; login = true } }
+                .navigationTitle("CRED account").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() }.disabled(pending || sync.running) }
                 .interactiveDismissDisabled(pending || sync.running)
                 .reportPreview($preview)

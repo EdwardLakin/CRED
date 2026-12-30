@@ -4,6 +4,7 @@ struct SessionChoice: Codable, Identifiable {
     let id: UUID
     let title: String
     var version: String?
+    var signed: Bool?
 }
 
 extension InspectionFilter {
@@ -16,7 +17,9 @@ extension InspectionFilter {
         let editable = drafts.filter { !locked.contains($0.id) && !saved.contains($0.id) }
         // A local draft cannot substitute for a web-approved PDF.
         let reports = approved.filter { !savedApproved.contains($0.id) }
-        let rows = (self == .approved ? [] : editable) + (self == .drafts ? [] : reports)
+        let rows = editable.filter { row in
+            self == .all || (row.signed == true) == (self == .approved)
+        } + (self == .drafts ? [] : reports)
         return rows.filter { seen.insert($0.id).inserted &&
             (term.isEmpty || $0.title.localizedStandardContains(term)) }
     }
