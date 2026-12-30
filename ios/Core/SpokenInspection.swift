@@ -58,12 +58,22 @@ struct SpokenInspection {
             stage = .idle
             return .finish("Setup cancelled.")
         }
+        // Parse the entire utterance even if the wake word was a separate turn.
+        if let profile = AssetProfile.launch(text), !profile.populated.isEmpty {
+            stage = .idle
+            return .create(text)
+        }
         if let type = Self.requestedType(speech) { return identify(type) }
         switch stage {
         case .idle:
             if text.isEmpty { return identify("") }
             return .finish("Say CRED, start a new inspection, or open an existing report.")
         case .type:
+            let command = "Start " + text
+            if let profile = AssetProfile.launch(command), !profile.populated.isEmpty {
+                stage = .idle
+                return .create(command)
+            }
             let type = response.hasSuffix(" inspection") ? String(response.dropLast(11)) : response
             return identify(type.replacingOccurrences(of: "^(a|an|new) +", with: "", options: .regularExpression))
         case .identifier(let type):

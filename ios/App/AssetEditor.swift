@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import ImageIO
 import AVFoundation
 
 struct AssetPresentation: ViewModifier {
@@ -41,6 +43,9 @@ struct AssetEditor: View {
     @State private var added = Set<UUID>()
     @State private var photo = Shot.cover
     @State private var camera = false
+    @State private var coverItem: PhotosPickerItem?
+    @State private var labelItem: PhotosPickerItem?
+    @State private var meterItem: PhotosPickerItem?
     @State private var captured: UIImage?
     @State private var crop = false
     @State private var busy = false
@@ -77,7 +82,11 @@ struct AssetEditor: View {
 
     private var question: String {
         switch step {
-        case .cover: return "Would you like a cover photo of the \(profile.kind.prefix(50))?"
+        case .cover:
+            if let address = spokenAddress {
+                return "Starting a \(profile.kind) inspection at \(address). Would you like a cover photo?"
+            }
+            return "Would you like a cover photo of the \(profile.kind.prefix(50))?"
         case .location: return "Use your current location to suggest the property address?"
         case .label: return profile.vehicle ? "Would you like to scan the VIN plate inside the door or at the windshield?" : "Would you like to photograph the identification label?"
         case .meter: return "Would you like to photograph the odometer or hour meter?"
@@ -89,6 +98,17 @@ struct AssetEditor: View {
             return details.count > 155 ? "Review all \(suggestions.count) suggested details on screen. Use these details?" : "\(details). Is that correct?"
         case .ready: return "Ready to start capturing findings?"
         }
+    }
+
+    private var spokenAddress: String? {
+        guard voiceFlow, guided, profile.property, let address = profile.fields["Address"],
+              !address.isEmpty else { return nil }
+        return address
+    }
+
+    private func afterCover() {
+        if step == .cover && spokenAddress != nil { finish() }
+        else { go(step == .cover ? nextID : .ready) }
     }
 
     private var nextID: Step {
@@ -115,7 +135,7 @@ struct AssetEditor: View {
     private func accept(_ yes: Bool) {
         guard !busy else { return }
         switch step {
-        case .cover: if yes { take(.cover) } else { go(nextID) }
+        case .cover: if yes { take(.cover) } else { afterCover() }
         case .location: if yes { locate() } else { go(needID) }
         case .label: if yes { take(.label) } else { go(afterLabel) }
         case .meter: if yes { take(.meter) } else { go(needID) }
@@ -215,6 +235,37 @@ struct AssetEditor: View {
         }
     }
 
+    private func library(_ title: String, _ shot: Shot, _ selection: Binding<PhotosPickerItem?>) -> some View {
+        PhotosPicker(selection: selection, matching: .images) {
+            Label(title, systemImage: "photo.on.rectangle")
+        }
+        .onChange(of: selection.wrappedValue) { _, item in
+            guard let item else { return }
+            selection.wrappedValue = nil
+            guard !busy, !closing else { return }
+            voice.awaitWake()
+            busy = true
+            photo = shot
+            work = Task {
+                let bytes = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled, !closing else { return }
+                guard let bytes, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 3000
+                      ] as CFDictionary) else {
+                    busy = false
+                    message = "Couldn’t load that photo. Check your connection or choose another image."
+                    go(step)
+                    return
+                }
+                captured = UIImage(cgImage: image)
+                processPhoto()
+            }
+        }
+    }
+
     private func take(_ shot: Shot) {
         guard !busy, phase == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else {
             message = "Open CRED with the camera available, or skip this photo."
@@ -248,7 +299,7 @@ struct AssetEditor: View {
         added.insert(id)
         if photo == .cover {
             profile.cover = id
-            go(step == .cover ? nextID : .ready)
+            afterCover()
             return
         }
         profile.labels.append(id)
@@ -354,6 +405,7 @@ struct AssetEditor: View {
                 Button { take(.cover) } label: {
                     Label(profile.cover == nil ? "Take cover photo" : "Replace cover", systemImage: "camera")
                 }
+                library("Choose cover from Photos", .cover, $coverItem)
             }
             Section {
                 ForEach(profile.labels, id: \.self) { id in
@@ -365,6 +417,8 @@ struct AssetEditor: View {
                 }
                 Button("Scan identification label") { take(.label) }
                 Button("Scan odometer or hour meter") { take(.meter) }
+                library("Choose identification photo", .label, $labelItem)
+                library("Choose meter photo", .meter, $meterItem)
                 if !lines.isEmpty {
                     DisclosureGroup("Recognized text • check against photo") {
                         Text(lines.joined(separator: "\n")).font(.caption).textSelection(.enabled)

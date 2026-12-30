@@ -159,6 +159,12 @@ struct Dashboard: View {
         var setup = InspectionSetup()
         setup.inspector = preferences.inspector
         var profile = AssetProfile.launch(title)
+        // The multi-turn confirmation supplies a display title instead of a command.
+        if profile == nil, let split = title.range(of: " inspection — ") {
+            let kind = String(title[..<split.lowerBound])
+            let id = String(title[split.upperBound...])
+            profile = AssetProfile.launch("Start a " + kind + " inspection at " + id)
+        }
         setup.asset = profile.map { $0.kind.capitalized + " inspection" } ?? title
         setup.customer = String((profile?.fields.removeValue(forKey: "Customer") ?? "").prefix(120))
         guard var job = setup.makeInspection() else { throw CocoaError(.fileWriteUnknown) }
