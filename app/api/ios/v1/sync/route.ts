@@ -25,7 +25,7 @@ const input = z.object({
   userID: id.optional(), organizationID: id.optional(), session: id.optional(),
   title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
   date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
-  approval:approvalInput.optional(), baseID:id.nullish(),
+  assetVersion:id.optional(), approval:approvalInput.optional(), baseID:id.nullish(),
   photo: id.optional(), value: item.optional(), version: z.string().max(100).optional(),
 })
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -198,7 +198,7 @@ export async function POST(request: Request) {
     const revision = evidenceRevision(session,groups.data,captures.data)
     if (['prepare','approve','retrieve'].includes(b.op)) {
       if (!entries.length) return conflict()
-      const result = await signedAction(db,profile,sid,revision,b.op,b.approval,b.baseID)
+      const result = await signedAction(db,profile,sid,revision,b.op,b.approval,b.baseID,b.assetVersion)
       if (!result) return conflict()
       return reply(result, 'error' in result ? ('code' in result && result.code === 'free_report_limit' ? 402 : 403) : 200)
     }

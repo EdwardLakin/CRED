@@ -25,6 +25,12 @@ export type SignedReportRow = {
 export interface Database {
   public: {
     Tables: {
+      inspection_assets: {
+        Row: {session_id:string;organization_id:string;created_by:string;version:string;payload:Json;backfill_receipt:string|null}
+        Insert: {session_id:string;organization_id:string;created_by:string;version:string;payload:Json;backfill_receipt:string|null}
+        Update: {version:string;payload:Json}
+        Relationships: []
+      }
       individual_report_accounts: {
         Row: { owner_user_id: string; organization_id: string | null; pro_access_until: string | null; created_at: string }
         Insert: { owner_user_id: string; organization_id?: string | null; pro_access_until?: string | null; created_at?: string }
@@ -45,7 +51,7 @@ export interface Database {
       }
       ios_signed_reports: {
         Row: SignedReportRow
-        Insert: Omit<SignedReportRow, 'created_at'>
+        Insert: Omit<SignedReportRow, 'created_at'> & {asset_version?:string|null}
         Update: never
         Relationships: []
       }

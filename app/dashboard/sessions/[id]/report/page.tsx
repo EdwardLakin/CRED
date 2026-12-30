@@ -1,3 +1,4 @@
+import { InspectionAssets } from "@/features/ios/InspectionAssets";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -182,7 +183,7 @@ export default async function SessionReportPreviewPage({
   const { data: session, error: sessionError } = await supabase
     .from("documentation_sessions")
     .select(
-      "id, title, status, session_type, session_metadata, organization_id, workflow_template_id, review_status, reviewed_at, reviewed_by, display_id, asset_label, vin, unit_number, customer_name, suggested_details, final_notes, final_notes_ai_generated, final_notes_updated_at, final_notes_edited_by_user, include_final_notes_in_export, created_at, updated_at",
+      "id, created_by, title, status, session_type, session_metadata, organization_id, workflow_template_id, review_status, reviewed_at, reviewed_by, display_id, asset_label, vin, unit_number, customer_name, suggested_details, final_notes, final_notes_ai_generated, final_notes_updated_at, final_notes_edited_by_user, include_final_notes_in_export, created_at, updated_at",
     )
     .eq("id", id)
     .eq("organization_id", profile.organization_id)
@@ -542,6 +543,9 @@ export default async function SessionReportPreviewPage({
         />
       ) : null}
 
+      {session.created_by === profile.id && profile.role !== "reviewer" && (
+        <InspectionAssets key={session.id} session={session.id} userID={profile.user_id} organizationID={profile.organization_id} />
+      )}
       <div className="report-alert-stack">
         {status.error ? <p className="error">{status.error}</p> : null}
         {status.emailed ? <p className="success">Report email sent.</p> : null}
