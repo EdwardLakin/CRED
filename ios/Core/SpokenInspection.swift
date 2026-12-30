@@ -11,14 +11,8 @@ struct SpokenInspection {
     private var stage = Stage.idle
     private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
 
-    // Keep the existing local wake boundary. Never activate on bare "inspector".
-    static func canonicalWake(_ speech: String) -> String {
-        speech.replacingOccurrences(of: #"(?i)^\s*hey[, ]+inspector(?=$|[\s,.!?])"#,
-                                    with: "CRED", options: .regularExpression)
-    }
-
     static func body(_ speech: String) -> String {
-        var text = canonicalWake(speech).trimmingCharacters(in: trim)
+        var text = speech.trimmingCharacters(in: trim)
         for key in ["hey cred", "cred"] {
             if text.lowercased() == key { return "" }
             let rest = text.dropFirst(key.count)

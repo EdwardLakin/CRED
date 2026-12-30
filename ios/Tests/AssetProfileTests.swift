@@ -4,16 +4,14 @@ import XCTest
 final class AssetProfileTests: XCTestCase {
     func testHouseAddressInOneTurnAndAfterWake() throws {
         let command = "start new house inspection on 23 Heirloom Lane SE"
-        for prefix in ["CRED, ", "Hey Inspector, ", "Hey, Inspector, "] {
-            let input = SpokenInspection.canonicalWake(prefix + command)
+        for prefix in ["CRED, ", "Hey CRED, "] {
+            let input = prefix + command
             XCTAssertNotNil(VoiceIntent.parse(input, prompted: false))
             let p = try XCTUnwrap(AssetProfile.launch(input))
             XCTAssertEqual(p.kind, "house")
             XCTAssertEqual(p.fields["Address"], "23 Heirloom Lane SE")
         }
-        for phrase in ["Inspector start inspection", "Hey Inspectors", "I said hey inspector"] {
-            XCTAssertNil(VoiceIntent.parse(SpokenInspection.canonicalWake(phrase), prompted: false))
-        }
+        XCTAssertNil(VoiceIntent.parse(command, prompted: false))
         var setup = SpokenInspection()
         _ = setup.hear("CRED")
         guard case .create(let input) = setup.hear("House inspection on 23 Heirloom Ln. SE") else {
