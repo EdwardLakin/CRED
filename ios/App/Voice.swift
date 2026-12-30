@@ -439,8 +439,9 @@ final class Voice: ObservableObject {
         apply(intent, input: input)
     }
     private func apply(_ intent: VoiceIntent, input: String) {
+        let before = cycle
         let reply = handler?(intent) ?? (scope == nil ? "Open an inspection to capture items." : nil)
-        guard handsFree else { return }
+        guard handsFree, cycle == before else { return }
         if let reply { respond(reply, input: input) }
         else { beginRecognition(prompt: false) }
     }
@@ -448,7 +449,11 @@ final class Voice: ObservableObject {
         if scope != nil { conversation.remember(input, reply) }
         speak(reply, expectsAnswer: scope != nil)
     }
-    private func speak(_ reply: String, expectsAnswer: Bool) {
+    func readFindings(_ parts: [String]) {
+        guard let first = parts.first else { return }
+        speak(first, expectsAnswer: true, remaining: parts.dropFirst())
+    }
+    private func speak(_ reply: String, expectsAnswer: Bool, remaining: ArraySlice<String> = []) {
         endRecognition()
         commandActive = true
         status = reply
@@ -471,7 +476,11 @@ final class Voice: ObservableObject {
                 player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                     Task { @MainActor in
                         guard let self, self.cycle == current else { return }
-                        self.beginRecognition(prompt: expectsAnswer)
+                        if let next = remaining.first {
+                            self.speak(next, expectsAnswer: expectsAnswer, remaining: remaining.dropFirst())
+                        } else {
+                            self.beginRecognition(prompt: expectsAnswer)
+                        }
                     }
                 }
                 player.play()
