@@ -12,7 +12,7 @@ export async function signUp(formData: FormData) {
   const password = String(formData.get('password') ?? '')
   const origin = (await headers()).get('origin')
   const planValue = String(formData.get('plan') ?? '')
-  const plan = parseBillingPlan(planValue)
+  const plan = process.env.CRED_PERSONAL_PREVIEW === 'true' ? null : parseBillingPlan(planValue)
   const planQuery = plan ? `?plan=${plan}` : ''
   const emailRedirectPath = plan
     ? `/auth/callback?next=${encodeURIComponent(`/onboarding?plan=${plan}`)}`

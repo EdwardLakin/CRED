@@ -32,7 +32,7 @@ export interface Database {
         Relationships: []
       }
       individual_report_accounts: {
-        Row: { owner_user_id: string; organization_id: string | null; pro_access_until: string | null; created_at: string }
+        Row: { preview: boolean; owner_user_id: string; organization_id: string | null; pro_access_until: string | null; created_at: string }
         Insert: { owner_user_id: string; organization_id?: string | null; pro_access_until?: string | null; created_at?: string }
         Update: { organization_id?: string | null; pro_access_until?: string | null }
         Relationships: []
@@ -1652,6 +1652,7 @@ export interface Database {
         }
         Returns: Database['public']['Tables']['report_share_tokens']['Row']
       }
+      start_personal_preview: { Args: { p_owner: string; p_name: string }; Returns: string }
       create_onboarding_workspace: {
         Args: {
           p_full_name: string

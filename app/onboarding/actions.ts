@@ -1,5 +1,6 @@
 'use server'
 
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 
 import { parseBillingPlan } from '@/features/billing'
@@ -52,7 +53,8 @@ export async function completeOnboarding(formData: FormData) {
   const planValue = String(formData.get('plan') ?? '')
   const plan = parseBillingPlan(planValue) ?? 'individual'
 
-  if (!fullName || !companyName || !INDUSTRIES.has(industryValue)) {
+  const personal = process.env.CRED_PERSONAL_PREVIEW === 'true'
+  if (!fullName || (personal ? fullName.length > 120 : !companyName || !INDUSTRIES.has(industryValue))) {
     redirect('/onboarding?error=Please%20complete%20all%20onboarding%20fields.')
   }
 
@@ -73,7 +75,9 @@ export async function completeOnboarding(formData: FormData) {
 
   const hasUser = Boolean(user)
 
-  const { data: organizationId, error: workspaceError } = await supabase.rpc(
+  const { data: organizationId, error: workspaceError } = personal
+    ? await createAdminClient().rpc('start_personal_preview', { p_owner: user.id, p_name: fullName })
+    : await supabase.rpc(
     'create_onboarding_workspace',
     {
       p_full_name: fullName,

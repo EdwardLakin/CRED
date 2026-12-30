@@ -13,7 +13,7 @@ export async function GET() {
 
   const db = await createClient()
   const { data: account, error } = await db.from('individual_report_accounts')
-    .select('pro_access_until')
+    .select('pro_access_until, preview')
     .eq('owner_user_id', profile.user_id)
     .eq('organization_id', profile.organization_id)
     .maybeSingle()
@@ -26,5 +26,7 @@ export async function GET() {
     .eq('kind', 'free')
   if (result.error || result.count === null) return NextResponse.json({ error: 'Report allowance unavailable.' }, { status: 503, headers })
 
-  return NextResponse.json(summarizeIndividualEntitlement(result.count, account.pro_access_until), { headers })
+  const status = summarizeIndividualEntitlement(result.count, account.pro_access_until)
+  return NextResponse.json({ ...status, preview: account.preview,
+    canFinalizeNewReport: account.preview || status.canFinalizeNewReport }, { headers })
 }

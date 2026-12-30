@@ -1,3 +1,4 @@
+import { summarizeIndividualEntitlement } from '@/features/billing/individual-entitlement'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -20,7 +21,12 @@ async function saveProfile(data:FormData) {
 }
 
 export default async function MyProfile({searchParams}:{searchParams:Promise<{saved?:string;error?:string}>}){
-  const {profile}=await requireSessionWorkspace()
+  const {profile,supabase}=await requireSessionWorkspace()
+  const usage = profile.personal ? await supabase.from('individual_report_completions')
+    .select('report_id', { count: 'exact', head: true })
+    .eq('owner_user_id', profile.user_id).eq('kind','free') : null
+  const allowance = profile.personal && usage && !usage.error && usage.count !== null
+    ? summarizeIndividualEntitlement(usage.count,profile.personal.pro_access_until) : null
   const status=await searchParams
   const fields=[
     ['name','Full name',profile.full_name],['role','Report title or role',profile.inspector_role_or_title],
@@ -30,6 +36,16 @@ export default async function MyProfile({searchParams}:{searchParams:Promise<{sa
   return <main className="page-shell dashboard-shell">
     <div className="section-header page-header"><div><p className="eyebrow">{profile.organization.name}</p>
       <h1>My profile</h1><p className="muted">These details are used for web reports. Your sign-in email and access level stay the same.</p></div></div>
+    {profile.personal && <section className="card stack" aria-label="Subscription">
+      {!allowance ? <p role="alert">Report usage is temporarily unavailable.</p> :
+        allowance.plan === 'pro' ? <h2>CRED Pro</h2> : <>
+          <h2>CRED Free</h2>
+          <p>{allowance.freeReportsUsed} of {allowance.freeReportLimit} free reports completed</p>
+          <progress aria-label="Free reports used" value={allowance.freeReportsUsed} max={allowance.freeReportLimit} />
+          <p className="muted">Drafts are free. Offline completions appear after sync. Your allowance never resets.</p>
+          {profile.personal.preview && <p>During preview you can keep completing reports after your third.</p>}
+        </>}
+    </section>}
     <form action={saveProfile} className="card workspace-card form-stack">
       <input type="hidden" name="account" value={profile.user_id}/>
       {status.saved&&<p role="status">Profile saved.</p>}

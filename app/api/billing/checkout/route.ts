@@ -67,6 +67,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Complete onboarding before starting checkout.' }, { status: 409 })
   }
 
+  if (profile.personal) return NextResponse.json({ error: 'Individual checkout is unavailable.' }, { status: 409 })
   if (!canUseWorkspaceAdmin(profile)) {
     return NextResponse.json({ error: 'Workspace owner or admin access required.' }, { status: 403 })
   }
