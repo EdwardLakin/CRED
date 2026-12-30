@@ -56,6 +56,7 @@ private struct WebLogin: UIViewRepresentable {
 
 @MainActor
 final class SyncProgress: ObservableObject {
+    @Published var allowance: ReportAllowance?
     @Published var running = false
     @Published var problems: [UUID:String] = [:]
     @Published var message = ""
@@ -193,6 +194,11 @@ final class SyncProgress: ObservableObject {
                 catch is CancellationError { throw CancellationError() }
                 catch { problems[job.id] = error.localizedDescription }
             }
+            // Refresh after sending signed receipts. Usage failures never block sync.
+            let balance = await api.reportAllowance()
+            try Task.checkCancellation()
+            guard canApply() else { return false }
+            allowance = balance
             if let preferences {
                 let local = preferences.wrappedValue
                 let decision = choice
@@ -240,6 +246,7 @@ final class SyncProgress: ObservableObject {
             } else {
                 message = error.localizedDescription
                 if (error as? SyncFailure) == .access {
+                    allowance = nil
                     choices = []
                     clearReports(archive)
                     reports = []

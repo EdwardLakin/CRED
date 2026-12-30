@@ -1,6 +1,48 @@
 import PDFKit
 import SwiftUI
 
+private struct ReportBalance: View {
+    let usage: ReportAllowance
+    @State private var details = false
+    var body: some View {
+        Button { details = true } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("CRED Free").bold()
+                    Spacer()
+                    Text("\(usage.freeReportsUsed) of \(usage.freeReportLimit) synced")
+                    Image(systemName: "chevron.right")
+                }
+                ProgressView(value: Double(usage.freeReportsUsed), total: Double(usage.freeReportLimit))
+                if usage.freeReportsUsed == usage.freeReportLimit {
+                    Text(usage.preview ? "Preview access continues · View Pro" : "Free reports used · View Pro")
+                }
+            }.font(.subheadline).foregroundStyle(Color.credBlue).padding(.vertical, 6)
+        }
+        .sheet(isPresented: $details) {
+            NavigationStack {
+                List {
+                    Section("Your free reports") {
+                        Text("\(usage.freeReportsUsed) of \(usage.freeReportLimit) completed across devices at last sync.")
+                        Text("Offline reports count after sync. Drafts and photos are free. Re-exporting a completed report uses no extra credit. Deleting one won’t reset the count.")
+                    }
+                    Section("CRED Pro") {
+                        Text("Complete unlimited standard reports with a monthly or annual subscription.")
+                        if usage.preview {
+                            Text("During preview you can keep completing reports for free.")
+                        } else if usage.freeReportsUsed == usage.freeReportLimit {
+                            Text("Pro is required for another new report. Your drafts and completed reports remain available.")
+                        }
+                        Text("Purchases aren’t available yet.")
+                    }
+                }
+                .navigationTitle("Report usage")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { details = false } } }
+            }
+        }
+    }
+}
+
 private enum DashboardRoute: Hashable {
     case newInspection, workspace(UUID), device(UUID)
 }
@@ -160,6 +202,10 @@ struct Dashboard: View {
                                     Text(account == nil ? "Sign in" : "Account")
                                     Image(systemName: "chevron.right")
                                 }.font(.subheadline).foregroundStyle(Color.credBlue)
+                            }
+                            if let account, !sync.blocked, let usage = sync.allowance, usage.matches(account) {
+                                if usage.plan == "free" { ReportBalance(usage: usage) }
+                                else if usage.plan == "pro" { Text("CRED Pro").font(.headline) }
                             }
                             if preferences.voice && account != nil {
                                 HStack(spacing: 10) {

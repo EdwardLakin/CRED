@@ -11,6 +11,21 @@ struct LinkedWorkspace: Codable, Equatable {
     var scope: AccountScope { AccountScope(organizationID: organizationID, userID: userID) }
 }
 
+struct ReportAllowance: Decodable, Identifiable {
+    let userID: UUID
+    let organizationID: UUID
+    let plan: String
+    let freeReportsUsed: Int
+    let freeReportLimit: Int
+    let preview: Bool
+    var id: UUID { userID }
+
+    func matches(_ account: LinkedWorkspace) -> Bool {
+        userID == account.userID && organizationID == account.organizationID &&
+        freeReportLimit > 0 && (0...freeReportLimit).contains(freeReportsUsed)
+    }
+}
+
 private struct PhotoUpload: Codable {
     let id: UUID
     let size: Int
@@ -159,6 +174,14 @@ final class WorkspaceAPI {
             let problem = try? JSONDecoder().decode([String:String].self, from: bytes)
             throw SyncFailure.refused(problem?["error"] ?? "Web sync paused.")
         }
+    }
+
+    func reportAllowance() async -> ReportAllowance? {
+        guard let account,
+              let bytes = try? await authenticated("api/billing/entitlement", timeout: 5),
+              let usage = try? JSONDecoder().decode(ReportAllowance.self, from: bytes),
+              usage.matches(account) else { return nil }
+        return usage
     }
 
     func identity() async throws -> LinkedWorkspace { try await call(SyncRequest(op: "identity")) }
