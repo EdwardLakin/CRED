@@ -120,6 +120,32 @@ struct Workspace: View {
         do {
             switch intent {
             case .wake: return "Ready. What would you like to capture?"
+            case .readAll:
+                let parts = VoiceWalkthrough.readback(job.findings, pending: spokenItem)
+                guard !parts.isEmpty else { return "There are no findings yet." }
+                command.readFindings(parts)
+                return nil
+            case .finishCapture, .saveAndReview:
+                guard phase == .active, UIApplication.shared.isProtectedDataAvailable else {
+                    return "Unlock your phone and open CRED to review the inspection."
+                }
+                if spokenItem != nil {
+                    guard intent == .saveAndReview else {
+                        return "Your last finding is still a draft. Say save and review, or keep editing."
+                    }
+                    let result = handle(.confirm)
+                    guard spokenItem == nil && !waitingForUnlock else { return result }
+                }
+                guard !waitingForUnlock else { return "Wait for your saved findings to update before reviewing." }
+                guard !job.findings.isEmpty else { return "Add a finding before starting review." }
+                leaveVoice()
+                screen = .review
+                return nil
+            case .located(let area, let words):
+                guard spokenItem == nil else { return "Save or cancel the current item first." }
+                let room = String(area.prefix(120))
+                try stage(VoiceWalkthrough.finding(in: job, area: room, words: words))
+                spokenArea = room
             case .area(let area):
                 guard spokenItem == nil else { return "Save or cancel the current item first." }
                 spokenArea = String(area.prefix(120))
@@ -169,9 +195,7 @@ struct Workspace: View {
                 return "Ready. Take a photo or add a note."
             case .new(let words):
                 guard spokenItem == nil else { return "Save item, add note, or cancel item first." }
-                var draft = job.proposedFinding(words)
-                if !spokenArea.isEmpty { draft.note = "Area: " + spokenArea + "\n" + draft.note }
-                try stage(draft)
+                try stage(VoiceWalkthrough.finding(in: job, area: spokenArea, words: words))
             case .append(let words):
                 var draft = spokenItem ?? Finding()
                 draft.dictate(words)

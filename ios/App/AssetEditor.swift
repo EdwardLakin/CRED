@@ -166,6 +166,7 @@ struct AssetEditor: View {
             return
         }
         guard !busy else { voice.awaitWake(); return }
+        if step == .cover && VoiceWalkthrough.wantsCover(raw) { take(.cover); return }
         if let values = Self.edit(raw) { review(values, then: .ready); return }
         if Self.recognizes(raw) {
             if phrase.contains("cover") { take(.cover) }
