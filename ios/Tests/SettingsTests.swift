@@ -50,10 +50,10 @@ final class SettingsTests: XCTestCase {
     func testVoiceWithNamedItemAndAlternates() {
         XCTAssertEqual(VoiceIntent.parse("CRED, new item, Bathroom flooring", prompted: false), .named("Bathroom flooring"))
         XCTAssertEqual(VoiceIntent.parse("Take another picture", prompted: true), .photo)
-        XCTAssertNil(VoiceIntent.parse("CRED, save item", prompted: false, wake: .inspector))
-        XCTAssertNil(VoiceIntent.parse("Inspectors save item", prompted: false, wake: .inspector))
-        XCTAssertEqual(VoiceIntent.parse("Inspector, save item", prompted: false, wake: .inspector), .confirm)
-        XCTAssertEqual(VoiceIntent.parse("Inspector, approve", prompted: false, wake: .inspector), .unknown)
+        XCTAssertNil(VoiceIntent.parse("CRED, save item", prompted: false, wake: AssistantWake("Inspector")))
+        XCTAssertNil(VoiceIntent.parse("Inspectors save item", prompted: false, wake: AssistantWake("Inspector")))
+        XCTAssertEqual(VoiceIntent.parse("Inspector, save item", prompted: false, wake: AssistantWake("Inspector")), .confirm)
+        XCTAssertEqual(VoiceIntent.parse("Inspector, approve", prompted: false, wake: AssistantWake("Inspector")), .unknown)
     }
 
     func testGuidanceAndRequiredPhotos() throws {

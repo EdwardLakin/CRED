@@ -1,20 +1,14 @@
 import Foundation
 
 struct CaptureConversation {
-    static let idleSeconds = 5
     private(set) var turns: [String] = []
 
     mutating func remember(_ input: String, _ reply: String) {
-        turns = Array((turns + ["Inspector: \(input.prefix(240))\nCRED: \(reply.prefix(220))"]).suffix(4))
+        turns = Array((turns + ["Inspector: \(input.prefix(240))\nCRED Voice: \(reply.prefix(220))"]).suffix(4))
     }
 
-    static func ends(_ input: String) -> Bool {
-        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        var phrase = input.lowercased().trimmingCharacters(in: trim)
-        for key in ["hey cred", "cred"] where phrase.hasPrefix(key) {
-            phrase = String(phrase.dropFirst(key.count)).trimmingCharacters(in: trim)
-            break
-        }
+    static func ends(_ input: String, wake: AssistantWake = AssistantWake()) -> Bool {
+        let phrase = SpokenInspection.body(input, wake: wake).lowercased()
         return ["that's all", "that’s all", "that's it", "that’s it", "end conversation", "go to sleep"].contains(phrase)
     }
 

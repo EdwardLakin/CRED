@@ -51,7 +51,44 @@ final class Voice: ObservableObject {
     @Published private(set) var handsFree = false
     @Published private(set) var commandActive = false
     let meter = VoiceMeter()
-    let wake = WakeWord.cred
+    @Published private(set) var wake = AssistantWake()
+    @Published private(set) var trial: WakeTrial?
+
+    func configureVoice(_ value: AssistantWake) {
+        guard wake != value else { return }
+        wake = value
+        if handsFree && engine?.isRunning == true { resetToWake() }
+    }
+
+    // Settings owns a separate Voice instance. Never arm it or route test audio to process().
+    func testWake(_ value: AssistantWake) {
+        guard !recording, !handsFree else { return }
+        wake = value
+        trial = WakeTrial(wake: value)
+        begin(nil)
+    }
+
+    private func finishAttempt() {
+        guard var result = trial, recording else { return }
+        result.score(candidate)
+        trial = result
+        if result.attempts == 3 { stop("Test complete"); return }
+        beginRecognition(prompt: false)
+    }
+
+    private func sample(_ words: String?, final: Bool) {
+        if let words, !words.isEmpty {
+            candidate = words
+            silence?.cancel()
+            let current = cycle
+            silence = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1800))
+                guard let self, !Task.isCancelled, self.cycle == current else { return }
+                self.finishAttempt()
+            }
+        }
+        if final { finishAttempt() }
+    }
     private let gate = VoiceInputGate()
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -262,12 +299,12 @@ final class Voice: ObservableObject {
         if !prompt { conversation = CaptureConversation(); setup = SpokenInspection() }
         prompted = prompt
         commandActive = prompt
-        status = handsFree ? (prompt ? "Conversation active…" : "Listening for CRED…") : "Listening…"
+        status = handsFree ? (prompt ? "Conversation active…" : wake.listening) : "Listening…"
         let current = cycle
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["CRED", "Start a new house inspection", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
+        request.contextualStrings = [wake.name, wake.greeting, "Start a new house inspection", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
         gate.replace(request)
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
@@ -276,6 +313,11 @@ final class Voice: ObservableObject {
             let noSpeech = (error as NSError?)?.code == 1110
             Task { @MainActor in
                 guard let self, self.cycle == current else { return }
+                if self.trial != nil {
+                    if failed && !noSpeech { self.stop("Speech interrupted. Please retry."); return }
+                    self.sample(words, final: done || noSpeech)
+                    return
+                }
                 if !self.handsFree {
                     if let words, !words.isEmpty { self.partial = words }
                     if failed || done { self.stop(failed && !noSpeech ? "Speech interrupted. Check the text." : "") }
@@ -297,7 +339,7 @@ final class Voice: ObservableObject {
                 if let words, !words.isEmpty {
                     self.failures = 0
                     // Idle conversation is neither shown nor retained.
-                    if VoiceIntent.parse(words, prompted: self.prompted) != nil {
+                    if VoiceIntent.parse(words, prompted: self.prompted, wake: self.wake) != nil {
                         self.candidate = words
                         self.partial = words
                         self.commandActive = true
@@ -317,9 +359,17 @@ final class Voice: ObservableObject {
                 }
             }
         }
-        if handsFree {
+        if let trial {
+            status = "Listening · Attempt \(trial.attempts + 1) of 3"
             deadline = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(prompt ? CaptureConversation.idleSeconds : 40))
+                try? await Task.sleep(for: .seconds(7))
+                guard let self, !Task.isCancelled, self.cycle == current else { return }
+                self.finishAttempt()
+            }
+        } else if handsFree {
+            let timeout = prompt ? wake.seconds : 40
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
                 guard let self, !Task.isCancelled, self.cycle == current else { return }
                 // An in-progress utterance has its own end-of-speech timer.
                 if prompt && !self.candidate.isEmpty { return }
@@ -329,20 +379,20 @@ final class Voice: ObservableObject {
     }
     private func process() {
         let input = candidate
-        let intent = VoiceIntent.parse(input, prompted: prompted)
+        let intent = VoiceIntent.parse(input, prompted: prompted, wake: wake)
         endRecognition()
         partial = ""
         candidate = ""
         guard handsFree else { return }
         guard let intent else { beginRecognition(prompt: false); return }
         if intent == .stop { stop("Voice paused"); return }
-        if CaptureConversation.ends(input) { beginRecognition(prompt: false); return }
+        if CaptureConversation.ends(input, wake: wake) { beginRecognition(prompt: false); return }
         if let assetInput {
-            assetInput(SpokenInspection.body(input))
+            assetInput(SpokenInspection.body(input, wake: wake))
             return
         }
         if scope == nil, let createInspection {
-            let event: SpokenInspection.Outcome = AssetProfile.launch(input) == nil ? setup.hear(input) : .create(input)
+            let event: SpokenInspection.Outcome = AssetProfile.launch(input, wake: wake) == nil ? setup.hear(input, wake: wake) : .create(input)
             switch event {
             case .ask(let question): speak(question, expectsAnswer: true)
             case .finish(let message): speak(message, expectsAnswer: false)
@@ -356,11 +406,11 @@ final class Voice: ObservableObject {
             }
             return
         }
-        if scope != nil, let assetAction, assetAction(SpokenInspection.body(input)) {
+        if scope != nil, let assetAction, assetAction(SpokenInspection.body(input, wake: wake)) {
             beginRecognition(prompt: false)
             return
         }
-        if scope != nil, SpokenInspection.requestedType(input) != nil {
+        if scope != nil, SpokenInspection.requestedType(input, wake: wake) != nil {
             speak("Return to Inspections to start another report.", expectsAnswer: false)
             return
         }
@@ -368,8 +418,9 @@ final class Voice: ObservableObject {
             let current = cycle
             let history = conversation.turns
             status = "Thinking…"
+            let question = SpokenInspection.body(input, wake: wake)
             inference = Task { [weak self] in
-                let (action, answer) = await CaptureAssistant.respond(input: input, context: context, history: history)
+                let (action, answer) = await CaptureAssistant.respond(input: question, context: context, history: history)
                 guard let self, !Task.isCancelled, self.cycle == current, self.handsFree else { return }
                 guard self.inspectionContext?() == context else { self.beginRecognition(prompt: false); return }
                 if let action { self.apply(action, input: input) }
@@ -378,7 +429,7 @@ final class Voice: ObservableObject {
             deadline = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(12))
                 guard let self, !Task.isCancelled, self.cycle == current else { return }
-                self.speak("That took too long. Say CRED to try again.", expectsAnswer: false)
+                self.speak("That took too long. Say \(self.wake.name) to try again.", expectsAnswer: false)
             }
             return
         }

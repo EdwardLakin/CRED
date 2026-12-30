@@ -32,8 +32,8 @@ struct AssetProfile: Codable, Equatable {
     var ordered: [String] { suggested + fields.keys.filter { !suggested.contains($0) }.sorted() }
     var populated: [String] { ordered.filter { !(fields[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
 
-    static func launch(_ input: String) -> Self? {
-        let phrase = SpokenInspection.body(input)
+    static func launch(_ input: String, wake: AssistantWake = AssistantWake()) -> Self? {
+        let phrase = SpokenInspection.body(input, wake: wake)
         guard let end = phrase.range(of: #"\binspection\b"#, options: [.regularExpression, .caseInsensitive]),
               let name = SpokenInspection.requestedType(String(phrase[..<end.upperBound])), !name.isEmpty, name.count <= 60 else { return nil }
         var value = Self(kind: name, pendingSetup: true)

@@ -22,6 +22,56 @@ final class ConversationTests: XCTestCase {
         }
     }
 
+    func testPersonalizedWakeAndFollowUp() throws {
+        let wake = AssistantWake("  Riley   Jo ", seconds: 15)
+        XCTAssertEqual(wake.name, "Riley Jo")
+        for name in ["Riley Jo", "hey riley jo", "Hey, RILEY  Jo"] {
+            XCTAssertEqual(VoiceIntent.parse(name, prompted: false, wake: wake), .wake)
+            XCTAssertEqual(VoiceIntent.parse(name + ", take a photo", prompted: false, wake: wake), .photo)
+            XCTAssertTrue(CaptureConversation.ends(name + ", go to sleep", wake: wake))
+            let request = name + ", start new house inspection on 23 Heirloom Lane SE"
+            XCTAssertEqual(AssetProfile.launch(request, wake: wake)?.fields["Address"], "23 Heirloom Lane SE")
+            var setup = SpokenInspection()
+            XCTAssertEqual(setup.hear(name + ", start a house inspection", wake: wake),
+                           .ask("What's the address or property ID?"))
+        }
+        for text in ["CRED", "Riley", "Riley Jones", "Riley Jo’s", "I said Riley Jo", "take a photo"] {
+            XCTAssertNil(VoiceIntent.parse(text, prompted: false, wake: wake))
+        }
+        XCTAssertEqual(VoiceIntent.parse("take a photo", prompted: true, wake: wake), .photo)
+        XCTAssertEqual(VoiceIntent.parse("Hey O’Neil, save item", prompted: false, wake: AssistantWake("O'Neil")), .confirm)
+    }
+
+    func testWakeTrialOnlyScoresThreeAttempts() {
+        var trial = WakeTrial(wake: AssistantWake("Casey"))
+        trial.score("Hey Casey")
+        trial.score("Casey's")
+        trial.score("Casey, save item")
+        trial.score("Casey")
+        XCTAssertEqual(trial.matches, 2)
+        XCTAssertEqual(trial.attempts, 3)
+    }
+
+    func testLegacyPreferencesAndWindowChoices() throws {
+        var prefs = Preferences()
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
+        XCTAssertEqual(legacy.voiceSettings.name, "CRED")
+        XCTAssertEqual(legacy.voiceSettings.seconds, 5)
+        for invalid in ["", "  ", "Hey", "new item", "1234", "Riley!", "One Two Three Four"] {
+            XCTAssertFalse(AssistantWake.valid(invalid))
+            XCTAssertEqual(AssistantWake(invalid, seconds: 999), AssistantWake())
+        }
+        for seconds in [5, 10, 15, 30] {
+            prefs.assistantName = "Jamie"
+            prefs.conversationSeconds = seconds
+            let saved = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
+            XCTAssertEqual(saved.voiceSettings.name, "Jamie")
+            XCTAssertEqual(saved.voiceSettings.seconds, seconds)
+        }
+    }
+
     func testLimitedHistory() {
         var chat = CaptureConversation()
         for i in 0..<9 { chat.remember("turn \(i)", "reply") }

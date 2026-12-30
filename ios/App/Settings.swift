@@ -82,8 +82,12 @@ struct CredSettings: View {
                                 } icon: { Image(systemName: "waveform").foregroundStyle(Color.credBlue) }
                             }.tint(.green).frame(minHeight: 43)
                             Divider()
-                            preferenceRow("Wake word", "waveform.path", "CRED")
-                            Text("After sign-in, CRED listens on-device for its wake word, even with the phone locked. Pause on the Inspections screen or turn this off.")
+                            NavigationLink {
+                                VoicePreferences(draft: $draft)
+                            } label: {
+                                preferenceRow("CRED Voice", "waveform.path", "\(draft.voiceSettings.name) · \(draft.voiceSettings.seconds)s")
+                            }
+                            Text("After sign-in, listen on this device even while locked. Pause from Inspections or turn off hands-free voice here.")
                                 .font(.caption).foregroundStyle(Color.credMuted)
                             Divider()
                             Menu {
@@ -177,5 +181,87 @@ private struct SignatureSetting: View {
             } label: { ActionFace(label: "Use signature") }
         }.padding().navigationTitle("Signature").settingsError($errorText)
             .onAppear { if let data, let drawing = try? PKDrawing(data: data) { pad.drawing = drawing } }
+    }
+}
+
+
+private struct VoicePreferences: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @Binding var draft: Preferences
+    @StateObject private var tester = Voice()
+    @State private var name = ""
+    @State private var seconds = 5
+    @State private var loaded = false
+    @State private var showResult = false
+    @FocusState private var editing: Bool
+
+    private var choice: AssistantWake { AssistantWake(name, seconds: seconds) }
+    private var valid: Bool { AssistantWake.valid(name.trimmed) }
+
+    var body: some View {
+        Form {
+            Section("Assistant name") {
+                TextField("Assistant name", text: $name)
+                    .focused($editing).autocorrectionDisabled()
+                    .textInputAutocapitalization(.words)
+                    .disabled(tester.recording)
+                    .onChange(of: name) { _, _ in showResult = false }
+                if valid {
+                    Text("Say “\(choice.name)” or “\(choice.greeting)” followed by your command.")
+                } else {
+                    Text("Use 2–32 letters in one to three words. Avoid “Hey” and command words like “Start” or “Save”.")
+                        .foregroundStyle(.orange)
+                }
+                Button("Reset to CRED") { name = "CRED" }.disabled(tester.recording)
+            }
+            Section("Wake word test") {
+                Text("Say the name once per attempt, then pause until the number changes. Try it with and without “Hey”. No commands run during this test.")
+                if showResult {
+                    Text(tester.status).font(.headline)
+                    if let trial = tester.trial, trial.attempts > 0 {
+                        Text("\(trial.matches) of \(trial.attempts) recognized")
+                        if trial.attempts == 3 {
+                            Text(trial.matches == 3 ? "All three recognized." : "Try a quieter spot or a more distinctive name.")
+                        } else {
+                            Text(trial.lastMatch ? "Name recognized." : "No match that time.")
+                        }
+                    }
+                }
+                Button {
+                    editing = false
+                    if tester.recording { tester.stop("Test stopped") }
+                    else { showResult = true; tester.testWake(choice) }
+                } label: {
+                    Label(tester.recording ? "Stop test" : "Test wake word", systemImage: tester.recording ? "stop.circle" : "mic.circle")
+                }.disabled(!valid || phase != .active)
+            }
+            Section("Conversation window") {
+                Picker("Listen after a reply", selection: $seconds) {
+                    ForEach(AssistantWake.windows, id: \.self) { Text("\($0)s").tag($0) }
+                }.pickerStyle(.segmented).disabled(tester.recording)
+                Text("After a question or capture reply, you have \(seconds) seconds to start speaking without repeating the name. Say “go to sleep” to end the conversation.")
+            }
+            Section {
+                Button("Apply to settings") {
+                    draft.assistantName = choice.name
+                    draft.conversationSeconds = choice.seconds
+                    dismiss()
+                }.disabled(!valid || tester.recording)
+            } footer: {
+                Text("Tap Save changes on the Settings screen to keep these choices.")
+            }
+        }
+        .navigationTitle("CRED Voice")
+        .onAppear {
+            guard !loaded else { return }
+            name = draft.voiceSettings.name
+            seconds = draft.voiceSettings.seconds
+            loaded = true
+        }
+        .onDisappear { tester.stop() }
+        .onChange(of: phase) { _, next in
+            if next == .background && tester.recording { tester.stop("Test stopped") }
+        }
     }
 }
