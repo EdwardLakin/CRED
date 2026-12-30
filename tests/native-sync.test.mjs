@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTa
 const userID = randomUUID(), organizationID = randomUUID(), owner = randomUUID()
 const identity = {userID, organizationID}
 function fixture() {
-  const tables = {ios_signed_reports:[],documentation_sessions:[], documentation_items:[], capture_items:[]}
+  const tables = {inspection_assets:[],ios_signed_reports:[],documentation_sessions:[], documentation_items:[], capture_items:[]}
   const objects = new Map()
   const usage = []
   let allow = true, limit = false
@@ -36,7 +36,10 @@ function fixture() {
         limit(n){rows=rows.slice(0,n);return {data:rows,maybeSingle:()=>({data:rows.at(-1)??null})}},
         update(change){patch=change;return this},
         maybeSingle(){if(patch && rows[0]) Object.assign(rows[0],patch);return {data:rows[0]??null}},
-        async insert(input){
+        insert(input){
+          if(name==='inspection_assets'){
+            table.push(input); rows=[input];return this
+          }
           const batch=[input].flat()
           if (name === "ios_signed_reports" && limit) return {error:{code:"P0001",message:"CRED_FREE_REPORT_LIMIT"}}
           if(batch.some(r=>table.some(prev=>prev.id===r.id))) return {error:{code:'23505'}}
@@ -47,6 +50,7 @@ function fixture() {
     },
     storage:{from(){return {
       async info(path){return {data:objects.has(path)?{size:objects.get(path).length,contentType:path.endsWith('.pdf')?'application/pdf':path.endsWith('.png')?'image/png':'image/jpeg'}:null}},
+      async createSignedUrls(paths){return {data:paths.map(path=>({path,signedUrl:path}))}},
       async createSignedUrl(path){return {data:{signedUrl:path}}},
       async createSignedUploadUrl(path){return {data:{signedUrl:path}}},
       async download(path){return {data:new Blob([objects.get(path)])}},
@@ -83,7 +87,17 @@ function fixture() {
     return {status:response.status,...await response.json()}
   }
   const open = () => call('open',{title:'Rental inspection',date:Date.now()})
-  return {open,call,objects,tables,usage,profile,deny:()=>{allow=false},limit:()=>{limit=true},unlimit:()=>{limit=false}}
+  const assets=async(op,args={},origin)=>{
+    const mod={}
+    const code=ts.transpileModule(readFileSync('app/api/inspection-assets/route.ts','utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
+    new Function('require','exports',code)(name=>mocks[name]??require(name),mod)
+    const response=await mod.POST(new Request('https://cred.example/api/inspection-assets',{method:'POST',
+      headers:{'content-type':'application/json',...(origin?{origin}:{'x-cred-ios':'1'})},
+      body:JSON.stringify({...identity,session,op,...args})}))
+    return {status:response.status,...await response.json()}
+  }
+  return {assets,open,call,objects,tables,usage,profile,deny:()=>{allow=false},limit:()=>{limit=true},unlimit:()=>{limit=false}}
 }
 function finding() {
   return {id:randomUUID(),name:'Tile',note:'Cracked',photos:[],severity:'high',voice:true,at:Date.now(),form:false}
@@ -253,4 +267,55 @@ test('approved index includes older offline reports beyond the first page',async
   for(let i=0;i<106;i++) f.tables.documentation_sessions.push({...row,id:randomUUID()})
   const list=await f.call('finals')
   assert.equal(new Set(list.sessions.map(s=>s.id)).size,107)
+})
+
+test('asset-only inspection: native upload, private web read and edit, second device and stale save',async()=>{
+  const f=fixture()
+  await f.open()
+  const bytes=await require('sharp')({create:{width:8,height:8,channels:3,background:'#345'}}).jpeg().toBuffer()
+  const files=[]
+  for(let i=0;i<2;i++){
+    const file={id:randomUUID(),size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex')}
+    const ticket=await f.assets('upload',{file})
+    assert.equal(ticket.status,200)
+    f.objects.set(ticket.url,bytes)
+    files.push(file)
+  }
+  const profile={kind:'Vehicle',fields:{Unit:'305'},cover:files[0].id,labels:[files[1].id],
+    compact:false,appendix:false,summary:'',pendingSetup:false}
+  const value={inspector:'Test',profile,files}
+  assert.equal((await f.assets('save',{value:{...value,files:files.slice(1)}})).status,400)
+  const created=await f.assets('save',{value})
+  assert.equal(created.status,200)
+  const web=await f.assets('read',{},'https://cred.example')
+  assert.equal(web.version,created.version)
+  assert.deepEqual(web.value,value)
+  assert.equal(web.editable,true)
+  for(const f1 of files)assert.deepEqual(f.objects.get(web.links[f1.id]),bytes)
+  assert.equal(f.tables.capture_items.length,0)
+  web.value.profile.fields.Unit='306'
+  const updated=await f.assets('save',{version:web.version,value:web.value},'https://cred.example')
+  assert.equal(updated.status,200)
+  assert.equal((await f.assets('save',{version:web.version,value})).status,409)
+  assert.equal((await f.assets('read')).value.profile.fields.Unit,'306')
+  f.tables.documentation_sessions[0].status='finalized'
+  assert.equal((await f.assets('save',{version:updated.version,value})).status,409)
+  assert.equal((await f.assets('read')).editable,false)
+})
+
+test('asset endpoint enforces user, owner, origin, photo integrity and signed locks',async()=>{
+  const f=fixture()
+  const report=await f.open()
+  assert.equal((await f.assets('read',{userID:randomUUID()})).status,403)
+  assert.equal((await f.assets('read',{organizationID:randomUUID()})).status,403)
+  assert.equal((await f.assets('read',{},'https://elsewhere.example')).status,403)
+  const file={id:randomUUID(),size:3,digest:'1'.repeat(64)}
+  const value={inspector:'Inspector',profile:{kind:'House',fields:{},labels:[],cover:file.id,summary:'',appendix:false,compact:false,pendingSetup:false},files:[file]}
+  const ticket=await f.assets('upload',{file})
+  f.objects.set(ticket.url,Buffer.from('bad'))
+  assert.equal((await f.assets('save',{value})).status,400)
+  f.tables.ios_signed_reports.push({session_id:report.id,organization_id:organizationID,id:randomUUID()})
+  assert.equal((await f.assets('save',{value})).status,409)
+  f.profile.id=randomUUID()
+  assert.equal((await f.assets('read')).status,403)
 })

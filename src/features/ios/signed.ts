@@ -28,7 +28,7 @@ export async function latest(org:string, sid:string) {
 }
 
 export async function signedAction(db:DB, profile:CurrentProfile, sid:string, revision:string,
-  op:string, approval:Approval|undefined, baseID?:string|null) {
+  op:string, approval:Approval|undefined, baseID?:string|null, assetVersion?:string) {
   const org = profile.organization_id
   const billing = requireActiveBillingAccess(profile)
   if (!billing.ok || !approval || approval.revision !== revision) return null
@@ -73,7 +73,7 @@ export async function signedAction(db:DB, profile:CurrentProfile, sid:string, re
   if (await currentRevision(db,org,sid)!==revision) return null
   const result = await admin.from('ios_signed_reports').insert({
     previous_id:prior?.id ?? null,id:a.id,organization_id:org,session_id:sid,created_by:profile.id,revision,signer:a.signer,
-    signed_at:new Date(a.signedAt).toISOString(),pdf_hash:a.pdfHash,ink_hash:a.inkHash,pdf_size:a.pdfSize,ink_size:a.inkSize
+    asset_version:assetVersion ?? null, signed_at:new Date(a.signedAt).toISOString(),pdf_hash:a.pdfHash,ink_hash:a.inkHash,pdf_size:a.pdfSize,ink_size:a.inkSize
   })
   if (result.error) {
     if (result.error.code==='23505') return null

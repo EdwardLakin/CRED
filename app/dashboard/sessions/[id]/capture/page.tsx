@@ -1,3 +1,4 @@
+import { InspectionAssets } from "@/features/ios/InspectionAssets";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
@@ -142,6 +143,9 @@ export default async function GuidedCapturePage({
 
   return (
     <main className="page-shell dashboard-shell focused-capture-shell">
+      {session.created_by === profile.id && profile.role !== "reviewer" && (
+        <InspectionAssets key={session.id} session={session.id} userID={profile.user_id} organizationID={profile.organization_id} />
+      )}
       <CaptureSessionSnapshot
         sessionId={session.id}
         organizationId={session.organization_id}
