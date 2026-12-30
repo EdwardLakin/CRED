@@ -7,8 +7,10 @@ enum InspectionFilter: String, CaseIterable {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return jobs.filter { job in
             if self != .all && job.isApproved != (self == .approved) { return false }
-            return term.isEmpty || [job.asset, job.customer, job.inspector, job.templateTitle]
-                .contains { $0.localizedStandardContains(term) }
+            if term.isEmpty { return true }
+            let titles = [job.asset, job.customer, job.inspector, job.templateTitle]
+            if titles.contains(where: { $0.localizedStandardContains(term) }) { return true }
+            return job.profile?.fields.values.contains(where: { $0.localizedStandardContains(term) }) == true
         }.sorted { $0.date > $1.date }
     }
 }

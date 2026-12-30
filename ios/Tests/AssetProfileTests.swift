@@ -2,6 +2,21 @@ import XCTest
 @testable import InspectionCore
 
 final class AssetProfileTests: XCTestCase {
+    func testSearchIncludesSpokenAddressAndEditedIdentifier() throws {
+        var job = Inspection(asset: "House inspection", customer: "", inspector: "")
+        job.profile = try XCTUnwrap(AssetProfile.launch("Start a house inspection on 23 Heirloom Lane SE"))
+        func matches(_ query: String) -> Bool {
+            !InspectionFilter.all.results(in: [job], query: query).isEmpty
+        }
+        XCTAssertTrue(matches("heirloom"))
+        job.profile?.fields["Address"] = "42 Main Street"
+        XCTAssertFalse(matches("heirloom"))
+        XCTAssertTrue(matches("42 main"))
+        job.profile = AssetProfile(kind: "vehicle", fields: ["Unit": "TX-123"])
+        XCTAssertTrue(matches("tx-123"))
+        XCTAssertFalse(matches("TX-999"))
+    }
+
     func testHouseAddressInOneTurnAndAfterWake() throws {
         let command = "start new house inspection on 23 Heirloom Lane SE"
         for prefix in ["CRED, ", "Hey CRED, "] {
