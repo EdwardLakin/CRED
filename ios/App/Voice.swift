@@ -143,6 +143,7 @@ final class Voice: ObservableObject {
     private var resetTask: Task<Void, Never>?
     private var candidate = ""
     private var conversation = CaptureConversation()
+    private var hasDraft: (() -> Bool)?
     private var inspectionContext: (() -> String)?
     private var inference: Task<Void, Never>?
     private var prompted = false
@@ -155,11 +156,12 @@ final class Voice: ObservableObject {
 
     // A screen can only clear its own registration; late callbacks cannot
     // send a command to a previous inspection.
-    func setContext(_ id: UUID, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
+    func setContext(_ id: UUID, hasDraft: @escaping () -> Bool = { false }, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
         let changed = scope != id
         assetInput = nil
         assetAction = nil
         scope = id
+        self.hasDraft = hasDraft
         inspectionContext = context
         handler = handle
         if changed && handsFree && engine?.isRunning == true { resetToWake() }
@@ -169,6 +171,7 @@ final class Voice: ObservableObject {
         assetInput = nil
         assetAction = nil
         scope = nil
+        hasDraft = nil
         inspectionContext = nil
         handler = nil
         if handsFree && engine?.isRunning == true { resetToWake() }
@@ -421,7 +424,7 @@ final class Voice: ObservableObject {
             return
         }
         if scope != nil {
-            intent = conversation.capture(intent, input: input, wake: wake)
+            intent = conversation.capture(intent, input: input, wake: wake, hasDraft: hasDraft?() ?? false)
         }
         if intent == .unknown, let context = inspectionContext?() {
             let current = cycle
