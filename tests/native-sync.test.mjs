@@ -50,7 +50,7 @@ function fixture() {
       }
     },
     storage:{from(){return {
-      async info(path){return {data:objects.has(path)?{size:objects.get(path).length,contentType:path.endsWith('.pdf')?'application/pdf':path.endsWith('.png')?'image/png':'image/jpeg'}:null}},
+      async info(path){return {data:objects.has(path)?{size:objects.get(path).length,contentType:path.endsWith('.mp4')?'video/mp4':path.endsWith('.pdf')?'application/pdf':path.endsWith('.png')?'image/png':'image/jpeg'}:null}},
       async createSignedUrls(paths){return {data:paths.map(path=>({path,signedUrl:path}))}},
       async createSignedUrl(path){return {data:{signedUrl:path}}},
       async createSignedUploadUrl(path){return {data:{signedUrl:path}}},
@@ -70,7 +70,7 @@ function fixture() {
   new Function('require','exports',ts.transpileModule(readFileSync('src/features/billing/individual-entitlement.ts','utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(require,entitlement)
   mocks['@/features/billing/individual-entitlement']=entitlement
-  for(const part of ['receipt','signed']){
+  for(const part of ['receipt','signed','movie']){
     const mod={}
     const js=ts.transpileModule(readFileSync('src/features/ios/'+part+'.ts','utf8'),
         {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
@@ -83,7 +83,7 @@ function fixture() {
   const session = randomUUID()
   const call = async (op, args={}, headers={}) => {
     const request = new Request('https://cred.example/api/ios/v1/sync',{method:'POST',
-      headers:{'x-cred-ios':'1',...headers},body:JSON.stringify({...identity,op,session,...args})})
+      headers:{'x-cred-ios':'1',...headers},body:JSON.stringify({...identity,supportsVideo:true,op,session,...args})})
     const response = await route.POST(request)
     return {status:response.status,...await response.json()}
   }
@@ -98,7 +98,14 @@ function fixture() {
       body:JSON.stringify({...identity,session,op,...args})}))
     return {status:response.status,...await response.json()}
   }
-  return {assets,open,call,objects,tables,usage,profile,deny:()=>{allow=false},limit:()=>{limit=true},unlimit:()=>{limit=false}}
+  const watch = async body => {
+    const mod={}
+    const js=ts.transpileModule(readFileSync('app/api/watch/route.ts','utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
+    new Function('require','exports',js)(name=>mocks[name]??require(name),mod)
+    return mod.POST(new Request('https://cred.example/api/watch',{method:'POST',body:JSON.stringify(body)}))
+  }
+  return {watch,assets,open,call,objects,tables,usage,profile,deny:()=>{allow=false},limit:()=>{limit=true},unlimit:()=>{limit=false}}
 }
 function finding() {
   return {id:randomUUID(),name:'Tile',note:'Cracked',photos:[],severity:'high',voice:true,at:Date.now(),form:false}
@@ -321,4 +328,74 @@ test('asset endpoint enforces user, owner, origin, photo integrity and signed lo
   assert.equal((await f.assets('save',{value})).status,409)
   f.profile.id=randomUUID()
   assert.equal((await f.assets('read')).status,403)
+})
+
+function movie(seconds, kind='vide') {
+  const box=(name,...parts)=>{
+    const bytes=Buffer.concat([Buffer.alloc(4),Buffer.from(name),...parts])
+    bytes.writeUInt32BE(bytes.length)
+    return bytes
+  }
+  const header=Buffer.alloc(20)
+  header.writeUInt32BE(1000,12)
+  header.writeUInt32BE(seconds*1000,16)
+  const track=box('trak',box('mdia',box('hdlr',Buffer.alloc(8),Buffer.from(kind))))
+  return Buffer.concat([box('ftyp',Buffer.from('isom')),box('moov',box('mvhd',header),track),box('mdat',Buffer.from([1]))])
+}
+
+test('native clips require valid bounded video, verified storage, signed evidence and the correct playback key',async()=>{
+  const f=fixture(), value={...finding(),note:'',videos:[]}
+  await f.open()
+  const files=[]
+  for(const bytes of [movie(60),movie(12)]){
+    const clip={id:randomUUID(),key:randomUUID()}
+    value.videos.push(clip)
+    const file={id:clip.id,size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex'),video:true}
+    const ticket=await f.call('videoUpload',{file})
+    assert.match(ticket.url,/\.mp4$/)
+    f.objects.set(ticket.url,bytes)
+    files.push(file)
+  }
+  assert.equal((await f.call('put',{value,files})).status,422)
+  assert.equal((await f.call('videoPut',{value,files})).status,200)
+  const photo=Buffer.from([255,216,0,255,217])
+  const attachment={id:randomUUID(),size:photo.length,digest:createHash('sha256').update(photo).digest('hex')}
+  const ticket=await f.call('upload',{file:attachment})
+  f.objects.set(ticket.url,photo)
+  value.photos.push(attachment.id)
+  const prior=await f.call('read')
+  assert.equal((await f.call('videoPut',{value,files:[attachment],version:prior.items[0].version})).status,200)
+  const remote=await f.call('read')
+  assert.equal((await f.call('read',{supportsVideo:false})).status,422)
+  assert.deepEqual(remote.items[0].videos,value.videos)
+  assert.deepEqual(remote.items[0].photos,value.photos)
+  const clip=value.videos[0]
+  assert.equal((await f.call('download',{photo:clip.id})).digest,files[0].digest)
+  assert.equal((await f.watch(clip)).status,404)
+  f.tables.ios_signed_reports.push({organization_id:organizationID,session_id:remote.id,revision:remote.revision})
+  assert.equal((await f.watch({...clip,key:randomUUID()})).status,404)
+  assert.equal((await f.watch(clip)).status,200)
+  const replacement=randomUUID()
+  f.tables.capture_items[0].source_metadata.playbackKey=replacement
+  assert.equal((await f.watch({...clip,key:replacement})).status,404)
+  assert.equal((await f.call('read')).approval,null)
+  f.tables.capture_items[0].source_metadata.playbackKey=clip.key
+  f.tables.capture_items[0].technician_note='Changed'
+  assert.equal((await f.watch(clip)).status,404)
+  f.tables.capture_items[0].deleted_at='today'
+  assert.equal((await f.watch(clip)).status,404)
+})
+
+test('reject overlong, audio-only and malformed MP4 uploads',async()=>{
+  const f=fixture()
+  await f.open()
+  for(const bytes of [movie(61),movie(1,'soun'),movie(0),movie(1).subarray(0,24)]){
+    const clip={id:randomUUID(),key:randomUUID()}
+    const file={id:clip.id,size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex'),video:true}
+    const ticket=await f.call('videoUpload',{file})
+    f.objects.set(ticket.url,bytes)
+    const value={...finding(),videos:[clip]}
+    assert.equal((await f.call('videoPut',{value,files:[file]})).status,409)
+  }
+  assert.equal(f.tables.capture_items.length,0)
 })

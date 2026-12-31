@@ -14,7 +14,7 @@ export async function currentRevision(db:DB, org:string, sid:string) {
     db.from('documentation_sessions').select('id,title,customer_name').eq('organization_id',org).eq('id',sid)
       .is('archived_at',null).is('deleted_at',null).maybeSingle(),
     db.from('documentation_items').select('id,title,item_kind,item_order,include_in_report,review_status').match(scope).is('deleted_at',null).limit(501),
-    db.from('capture_items').select('id,documentation_item_id,attachment_order,report_order,technician_note,storage_path,content_hash_sha256,severity,captured_at,include_in_report,evidence_review_status').match(scope).is('deleted_at',null).limit(501)
+    db.from('capture_items').select('id,documentation_item_id,attachment_order,report_order,technician_note,storage_path,mime_type,source_metadata,content_hash_sha256,severity,captured_at,include_in_report,evidence_review_status').match(scope).is('deleted_at',null).limit(501)
   ])
   if (!session.data || !groups.data || !captures.data?.length || groups.data.length>500 || captures.data.length>500) return null
   return evidenceRevision(session.data,groups.data,captures.data)
