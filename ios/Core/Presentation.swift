@@ -40,6 +40,8 @@ extension Inspection {
         let photos = findings.filter { $0.isForm != true }.reduce(0) { $0 + $1.photoIDs.count }
         let pages = findings.filter { $0.isForm == true }.reduce(0) { $0 + $1.photoIDs.count }
         var parts = ["\(n) item" + (n == 1 ? "" : "s"), "\(photos) photo" + (photos == 1 ? "" : "s")]
+        let videos = findings.reduce(0) { $0 + $1.clips.count }
+        if videos > 0 { parts.append("\(videos) video" + (videos == 1 ? "" : "s")) }
         if pages > 0 { parts.append("\(pages) form page" + (pages == 1 ? "" : "s")) }
         return parts.joined(separator: " · ")
     }

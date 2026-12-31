@@ -167,10 +167,13 @@ struct Workspace: View {
                 if let prompt = job.nextPrompt { return "Next, " + prompt }
                 return "Review your findings."
             case .cancel:
-                guard spokenItem != nil else { return "No pending item." }
+                guard let discarded = spokenItem else { return "No pending item." }
                 var next = journal ?? VoiceJournal(inspectionID: job.id)
                 next.pending = nil
                 try persistJournal(next)
+                for clip in discarded.clips where !job.findings.contains(where: { $0.clips.contains(clip) }) {
+                    archive.eraseClip(clip.id)
+                }
                 failure = ""
                 return "Draft discarded."
             case .confirm:
@@ -601,13 +604,13 @@ struct Workspace: View {
                     if savingVideo { ProgressView("Saving video…").padding().background(.regularMaterial) }
                 }
             } else {
-            Camera { image in
-                if let image {
-                    receivePhoto(image)
-                    photoReply = failure.isEmpty ? VoiceWalkthrough.photoReply : "Could not add photo."
-                }
-                snap = false
-            }.ignoresSafeArea()
+                Camera { image in
+                    if let image {
+                        receivePhoto(image)
+                        photoReply = failure.isEmpty ? VoiceWalkthrough.photoReply : "Could not add photo."
+                    }
+                    snap = false
+                }.ignoresSafeArea()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in

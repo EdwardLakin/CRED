@@ -20,6 +20,7 @@ private struct PhotoUpload: Codable {
 
 private struct SyncRequest: Encodable {
     let op: String
+    var supportsVideo: Bool = true
     var userID: UUID?
     var organizationID: UUID?
     var session: UUID?
