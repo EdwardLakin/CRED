@@ -2,6 +2,49 @@ import XCTest
 @testable import InspectionCore
 
 final class ConversationTests: XCTestCase {
+    private let bailey = AssistantWake("Bailey")
+
+    private func hear(_ text: String, _ conversation: inout CaptureConversation, prompted: Bool = false) -> VoiceIntent? {
+        guard let intent = VoiceIntent.parse(text, prompted: prompted, wake: bailey) else { return nil }
+        return conversation.capture(intent, input: text, wake: bailey)
+    }
+
+    func testOneBreathFinding() {
+        var session = CaptureConversation()
+        XCTAssertEqual(hear("Bailey, basement wall is cracked.", &session), .new("basement wall is cracked"))
+        XCTAssertEqual(hear("Hey Bailey add an item, sink is dripping", &session), .new("sink is dripping"))
+        XCTAssertEqual(hear("Bailey add item: Door sticks", &session), .new("Door sticks"))
+        XCTAssertEqual(hear("Bailey, loose handrail", &session), .new("loose handrail"))
+        XCTAssertNil(hear("loose handrail", &session))
+        XCTAssertEqual(hear("Bailey new item front door", &session), .named("front door"))
+        XCTAssertEqual(hear("Bailey add a note broken hinge", &session), .append("broken hinge"))
+    }
+
+    func testDescriptionPromptOnlyAcceptsOneTurn() {
+        var session = CaptureConversation()
+        XCTAssertEqual(hear("Bailey, add an item", &session), .wake)
+        XCTAssertEqual(hear("Garage door sticks", &session, prompted: true), .new("Garage door sticks"))
+        XCTAssertEqual(hear("Garage door sticks", &session, prompted: true), .unknown)
+        XCTAssertEqual(hear("Bailey add a finding", &session), .wake)
+        XCTAssertEqual(hear("Take a picture", &session, prompted: true), .photo)
+        XCTAssertEqual(hear("Garage door sticks", &session, prompted: true), .unknown)
+        XCTAssertEqual(hear("Bailey add item", &session), .wake)
+        XCTAssertEqual(hear("Is the wall cracked", &session, prompted: true), .unknown)
+        XCTAssertEqual(hear("Bailey did I save the loose handrail?", &session), .unknown)
+        XCTAssertEqual(hear("Bailey add items", &session), .unknown)
+        XCTAssertEqual(hear("Bailey save item", &session), .confirm)
+    }
+
+    func testPendingDraftAndHypotheticalQuestions() {
+        var session = CaptureConversation()
+        let input = "Bailey, the hinge is broken"
+        XCTAssertEqual(session.capture(.unknown, input: input, wake: bailey, hasDraft: true),
+                       .append("the hinge is broken"))
+        XCTAssertEqual(hear("Bailey if the wall is cracked should I call an engineer", &session), .unknown)
+        XCTAssertEqual(hear("Bailey add an item", &session), .wake)
+        XCTAssertEqual(hear("Suppose the wall is cracked", &session, prompted: true), .unknown)
+    }
+
     func testSilenceAndWakeBoundary() {
         XCTAssertNil(VoiceIntent.parse("", prompted: true))
         XCTAssertNil(VoiceIntent.parse(" ... ", prompted: true))

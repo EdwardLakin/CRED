@@ -143,6 +143,7 @@ final class Voice: ObservableObject {
     private var resetTask: Task<Void, Never>?
     private var candidate = ""
     private var conversation = CaptureConversation()
+    private var hasDraft: (() -> Bool)?
     private var inspectionContext: (() -> String)?
     private var inference: Task<Void, Never>?
     private var prompted = false
@@ -155,11 +156,12 @@ final class Voice: ObservableObject {
 
     // A screen can only clear its own registration; late callbacks cannot
     // send a command to a previous inspection.
-    func setContext(_ id: UUID, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
+    func setContext(_ id: UUID, hasDraft: @escaping () -> Bool = { false }, context: @escaping () -> String = { "" }, _ handle: @escaping (VoiceIntent) -> String?) {
         let changed = scope != id
         assetInput = nil
         assetAction = nil
         scope = id
+        self.hasDraft = hasDraft
         inspectionContext = context
         handler = handle
         if changed && handsFree && engine?.isRunning == true { resetToWake() }
@@ -169,6 +171,7 @@ final class Voice: ObservableObject {
         assetInput = nil
         assetAction = nil
         scope = nil
+        hasDraft = nil
         inspectionContext = nil
         handler = nil
         if handsFree && engine?.isRunning == true { resetToWake() }
@@ -310,7 +313,7 @@ final class Voice: ObservableObject {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        request.contextualStrings = [wake.name, wake.greeting, "Start a new house inspection", "Start a new inspection", "Add finding", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
+        request.contextualStrings = [wake.name, wake.greeting, "Start a new house inspection", "Start a new inspection", "Add finding", "Add an item", "Add item", "Save item", "New item", "Add note", "Hydraulics", "Hour meter", "Take a picture"]
         gate.replace(request)
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
@@ -390,7 +393,7 @@ final class Voice: ObservableObject {
         partial = ""
         candidate = ""
         guard handsFree else { return }
-        guard let intent else { beginRecognition(prompt: false); return }
+        guard var intent else { beginRecognition(prompt: false); return }
         if intent == .stop { stop("Voice paused"); return }
         if CaptureConversation.ends(input, wake: wake) { beginRecognition(prompt: false); return }
         if let assetInput {
@@ -419,6 +422,9 @@ final class Voice: ObservableObject {
         if scope != nil, SpokenInspection.requestedType(input, wake: wake) != nil {
             speak("Return to Inspections to start another report.", expectsAnswer: false)
             return
+        }
+        if scope != nil {
+            intent = conversation.capture(intent, input: input, wake: wake, hasDraft: hasDraft?() ?? false)
         }
         if intent == .unknown, let context = inspectionContext?() {
             let current = cycle
