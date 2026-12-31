@@ -35,6 +35,16 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(hear("Bailey save item", &session), .confirm)
     }
 
+    func testPendingDraftAndHypotheticalQuestions() {
+        var session = CaptureConversation()
+        let input = "Bailey, the hinge is broken"
+        XCTAssertEqual(session.capture(.unknown, input: input, wake: bailey, hasDraft: true),
+                       .append("the hinge is broken"))
+        XCTAssertEqual(hear("Bailey if the wall is cracked should I call an engineer", &session), .unknown)
+        XCTAssertEqual(hear("Bailey add an item", &session), .wake)
+        XCTAssertEqual(hear("Suppose the wall is cracked", &session, prompted: true), .unknown)
+    }
+
     func testSilenceAndWakeBoundary() {
         XCTAssertNil(VoiceIntent.parse("", prompted: true))
         XCTAssertNil(VoiceIntent.parse(" ... ", prompted: true))
