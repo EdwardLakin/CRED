@@ -60,6 +60,9 @@ struct ReviewScreen: View {
                         if let id = item.photoIDs.first, let photo = photoPreview(archive, item.displayed(id), size: 260) {
                             Image(uiImage: photo).resizable().scaledToFill()
                                 .frame(width: 84, height: 76).clipShape(RoundedRectangle(cornerRadius: 8))
+                        } else if let clip = item.clips.first, let image = UIImage(contentsOfFile: archive.poster(clip.id).path) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 84, height: 76)
+                                .clipShape(RoundedRectangle(cornerRadius: 8)).overlay(Image(systemName: "play.circle.fill").foregroundStyle(.white))
                         } else {
                             Image(systemName: item.photoIDs.isEmpty ? "note.text" : "photo.badge.exclamationmark")
                                 .frame(width: 84, height: 76).background(Color.credBlue.opacity(0.06))

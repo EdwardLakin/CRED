@@ -27,10 +27,10 @@ targets:
           UIImageName: CredWordmark
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
-        NSMicrophoneUsageDescription: Listen on-device for the wake phrase after sign-in, including while locked. Pause or disable hands-free voice at any time.
+        NSMicrophoneUsageDescription: Record audio with inspection videos. Listen on-device for the wake phrase after sign-in, including while locked. Pause or disable hands-free voice at any time.
         NSSpeechRecognitionUsageDescription: Recognize CRED commands and convert spoken findings into editable notes on this device.
         NSLocationWhenInUseUsageDescription: Suggest a property address only when you request it during inspection setup.
-        NSCameraUsageDescription: Take inspection photos by button or voice command while CRED is open.
+        NSCameraUsageDescription: Take inspection photos and videos by button or voice command while CRED is open.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.profixiq.cred.preview
@@ -49,6 +49,7 @@ targets:
       - Core
       - SimulatorTests
       - App/Report.swift
+      - App/ClipCodec.swift
       - App/EvidenceImage.swift
       - App/VoiceARenderer.swift
       - path: Generated/VoiceAModel

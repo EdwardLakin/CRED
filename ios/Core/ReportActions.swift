@@ -32,6 +32,14 @@ extension Archive {
             draft.findings = try original.findings.map { item in
                 var next = item
                 next.id = UUID()
+                next.clips = try item.clips.map { clip in
+                    let copy = VideoClip()
+                    for (source, target) in [(origin.movie(clip.id), movie(copy.id)), (origin.poster(clip.id), poster(copy.id))] {
+                        try FileManager.default.copyItem(at: source, to: target)
+                        copies.append(target)
+                    }
+                    return copy
+                }
                 next.photoIDs = []
                 next.markedCopies = nil
                 for source in item.photoIDs {
@@ -56,6 +64,10 @@ extension Archive {
         try write(remaining)
         jobs = remaining
         let retained = Set(remaining.flatMap { ($0.profile?.files ?? []) + $0.findings.flatMap(\.requiredFiles) })
+        let kept = Set(remaining.flatMap(\.findings).flatMap(\.clips).map(\.id))
+        let drafts = [pending?.item, voice?.pending].compactMap { $0 }
+        let all = job.findings + drafts + (voice?.changes.map(\.after) ?? [])
+        for clip in all.flatMap(\.clips) where !kept.contains(clip.id) { eraseClip(clip.id) }
         let extra = job.profile?.files ?? []
         let files = extra + job.findings.flatMap(\.requiredFiles) + (pending?.item.requiredFiles ?? []) + (voice?.requiredFiles ?? [])
         for file in Set(files).subtracting(retained) { try? FileManager.default.removeItem(at: photo(file)) }

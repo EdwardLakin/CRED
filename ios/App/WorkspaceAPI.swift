@@ -15,10 +15,12 @@ private struct PhotoUpload: Codable {
     let id: UUID
     let size: Int
     let digest: String
+    var video: Bool? = nil
 }
 
 private struct SyncRequest: Encodable {
     let op: String
+    var supportsVideo: Bool = true
     var userID: UUID?
     var organizationID: UUID?
     var session: UUID?
@@ -115,6 +117,9 @@ final class WorkspaceAPI {
             try await download(photo, job: id, archive: staging)
         }
         try Task.checkCancellation()
+        for clip in job.findings.flatMap(\.clips) {
+            try await download(clip.id, job: id, archive: staging, video: true)
+        }
         job = try await syncAssets(job, archive: staging, readOnly: true)
         return try archive.revision(of: job, source: staging) { data in
             if data.starts(with: [0xff,0xd8]) { return data }
@@ -184,17 +189,17 @@ final class WorkspaceAPI {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func upload(_ id: UUID, job: UUID, archive: Archive) async throws -> PhotoUpload {
-        let url = archive.photo(id)
+    private func upload(_ id: UUID, job: UUID, archive: Archive, video: Bool = false) async throws -> PhotoUpload {
+        let url = video ? archive.movie(id) : archive.photo(id)
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard !data.isEmpty else { throw SyncFailure.missing }
-        let file = PhotoUpload(id: id, size: data.count, digest: digest(data))
-        let ticket: Transfer = try await call(SyncRequest(op: "upload", session: job, file: file))
+        let file = PhotoUpload(id: id, size: data.count, digest: digest(data), video: video ? true : nil)
+        let ticket: Transfer = try await call(SyncRequest(op: video ? "videoUpload" : "upload", session: job, file: file))
         if ticket.exists != true {
             guard let signed = ticket.url, signed.scheme == "https" else { throw SyncFailure.missing }
             var request = URLRequest(url: signed)
             request.httpMethod = "PUT"
-            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            request.setValue(video ? "video/mp4" : "image/jpeg", forHTTPHeaderField: "Content-Type")
             request.setValue("false", forHTTPHeaderField: "x-upsert")
             let (_, response) = try await session.upload(for: request, fromFile: url)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
@@ -203,22 +208,27 @@ final class WorkspaceAPI {
         return file
     }
 
-    private func download(_ id: UUID, job: UUID, archive: Archive) async throws {
+    private func download(_ id: UUID, job: UUID, archive: Archive, video: Bool = false) async throws {
         let ticket: Transfer = try await call(SyncRequest(op: "download", session: job, photo: id))
         guard let url = ticket.url, url.scheme == "https", let size = ticket.size,
               size > 0, size <= 50 * 1024 * 1024 else { throw SyncFailure.missing }
-        let target = archive.photo(id)
+        let target = video ? archive.movie(id) : archive.photo(id)
+        if video && (ticket.digest == nil || size > VideoClip.maxBytes) { throw SyncFailure.missing }
         if let existing = try? Data(contentsOf: target), let hash = ticket.digest,
-           existing.count == size, digest(existing) == hash { return }
+           existing.count == size, digest(existing) == hash {
+            if video { try await ClipCodec.poster(id, archive) }
+            return
+        }
         let (data, response) = try await session.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count == size,
-              ticket.digest.map({ digest(data) == $0 }) ?? true, UIImage(data: data) != nil
+              ticket.digest.map({ digest(data) == $0 }) ?? true, video || UIImage(data: data) != nil
         else { throw SyncFailure.missing }
         if FileManager.default.fileExists(atPath: target.path) {
             guard try Data(contentsOf: target) == data else { throw SyncFailure.conflict }
         } else {
             try data.write(to: target, options: [.atomic, .completeFileProtection])
         }
+        if video { try await ClipCodec.poster(id, archive) }
     }
 
     func reconcile(_ job: Inspection, archive: Archive, importing: WebSnapshot? = nil) async throws -> Inspection {
@@ -241,7 +251,10 @@ final class WorkspaceAPI {
         for change in mutations {
             var files: [PhotoUpload] = []
             for id in change.newPhotos { files.append(try await upload(id, job: job.id, archive: archive)) }
-            let result: [String:Bool] = try await call(SyncRequest(op: "put", session: job.id,
+            for clip in change.newVideos {
+                files.append(try await upload(clip.id, job: job.id, archive: archive, video: true))
+            }
+            let result: [String:Bool] = try await call(SyncRequest(op: change.item.clips.isEmpty ? "put" : "videoPut", session: job.id,
                 files: files, value: change.item, version: change.version))
             guard result["ok"] == true else { throw SyncFailure.conflict }
         }
@@ -250,6 +263,12 @@ final class WorkspaceAPI {
         let local = Set(job.webItems.flatMap(\.photos))
         for id in remote.items.flatMap(\.photos) where !local.contains(id) || !FileManager.default.fileExists(atPath: archive.photo(id).path) {
             try await download(id, job: job.id, archive: archive)
+        }
+        let knownClips = Set(job.findings.flatMap(\.clips).map(\.id))
+        for clip in next.findings.flatMap(\.clips) where !knownClips.contains(clip.id) ||
+            !FileManager.default.fileExists(atPath: archive.movie(clip.id).path) ||
+            !FileManager.default.fileExists(atPath: archive.poster(clip.id).path) {
+            try await download(clip.id, job: job.id, archive: archive, video: true)
         }
         try archive.checkFiles(next)
         next = try await syncAssets(next, archive: archive)

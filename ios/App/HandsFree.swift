@@ -9,6 +9,7 @@ struct HandsFreeCapture: View {
     let pendingUnlock: Bool
     let cameraBusy: Bool
     let takePhoto: () -> Void
+    let takeVideo: () -> Void
     let toggle: () -> Void
     let edit: () -> Void
     let save: () -> Void
@@ -77,6 +78,9 @@ struct HandsFreeCapture: View {
                         .background(Color.credBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                 }.disabled(!voice.partial.isEmpty)
             }
+            if let draft, !draft.clips.isEmpty {
+                Button(action: edit) { Label(draft.countLabel, systemImage: "play.rectangle") }
+            }
             if let severity = draft?.severity { Text(severity.rawValue.capitalized).font(.subheadline.bold()) }
             VStack(spacing: 10) {
                 VoiceWaveform(meter: voice.meter, active: listening)
@@ -111,6 +115,9 @@ struct HandsFreeCapture: View {
                     AdaptiveRow {
                         Button(action: takePhoto) {
                             Label("Add photo", systemImage: "camera").frame(maxWidth: .infinity).reportCard()
+                        }.disabled(!voice.partial.isEmpty)
+                        Button(action: takeVideo) {
+                            Label("Video", systemImage: "video").frame(maxWidth: .infinity).reportCard()
                         }.disabled(!voice.partial.isEmpty)
                         Button(action: toggle) {
                             Label(voice.handsFree ? "Pause" : "Resume", systemImage: voice.handsFree ? "pause" : "play")

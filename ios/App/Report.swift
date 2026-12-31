@@ -1,4 +1,5 @@
 import UIKit
+import CoreImage
 import PDFKit
 import CryptoKit
 
@@ -317,6 +318,34 @@ enum Report {
                             y += h + 12
                         }
                         paragraph(item.note, continued: ordinal + "   " + title + " (continued)")
+                    }
+                    for (offset, clip) in item.clips.enumerated() {
+                        if y + 138 > 730 {
+                            begin()
+                            paragraph(ordinal + "   " + String(title.prefix(65)) + " (continued)", bold: true)
+                        }
+                        if !measuring {
+                            let frame = CGRect(x: 36, y: y + 8, width: 194, height: 110)
+                            if let poster = UIImage(contentsOfFile: archive.poster(clip.id).path) {
+                                draw(poster, in: frame)
+                            } else { missing = true }
+                            label("VIDEO  \(offset + 1) OF \(item.clips.count)", 248, y + 25, 200, 10, muted, bold: true)
+                            label(draft ? "Video preview" : "Play video", 248, y + 47, 200, 17, blue, bold: true)
+                            if !draft {
+                                label("Tap or scan after report sync", 248, y + 75, 210, 11, muted)
+                                let qr = CIFilter(name: "CIQRCodeGenerator")
+                                qr?.setValue(Data(clip.playback.absoluteString.utf8), forKey: "inputMessage")
+                                if let code = qr?.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6)),
+                                   let bitmap = CIContext().createCGImage(code, from: code.extent) {
+                                    context.cgContext.saveGState()
+                                    context.cgContext.interpolationQuality = .none
+                                    UIImage(cgImage: bitmap).draw(in: CGRect(x: 466, y: y + 14, width: 100, height: 100))
+                                    context.cgContext.restoreGState()
+                                } else { missing = true }
+                                context.setURL(clip.playback, for: CGRect(x: 36, y: y + 4, width: 540, height: 120))
+                            }
+                        }
+                        y += 134
                     }
                     if y < 738 { line(y) }
                 }

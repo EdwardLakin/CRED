@@ -7,6 +7,8 @@ struct WebItem: Codable, Equatable, Identifiable {
     var name: String
     var note: String
     var severity: Severity?
+    var videos: [VideoClip]?
+    var clips: [VideoClip] { videos ?? [] }
     var photos: [UUID]
     var form: Bool
     var voice: Bool
@@ -18,6 +20,7 @@ struct WebItem: Codable, Equatable, Identifiable {
         name = item.step?.rawValue ?? item.name ?? ""
         note = item.note
         severity = item.severity
+        videos = item.videos
         photos = item.photoIDs.map { item.displayed($0) }
         form = item.isForm == true
         voice = item.transcript != nil
@@ -26,12 +29,13 @@ struct WebItem: Codable, Equatable, Identifiable {
 
     func matches(_ other: Self) -> Bool {
         id == other.id && name == other.name && note == other.note &&
-        severity == other.severity && photos == other.photos && form == other.form
+        severity == other.severity && clips == other.clips && photos == other.photos && form == other.form
     }
 
     func finding(previous: Finding?) -> Finding {
         var item = previous ?? Finding(id: id, recordedAt: Date(timeIntervalSince1970: Double(at) / 1000))
         if item.step == nil { item.name = name }
+        item.clips = clips
         item.note = note
         item.severity = severity
         item.isForm = form
@@ -54,6 +58,7 @@ struct WebSnapshot: Codable, Equatable {
 struct SyncMutation: Equatable {
     let item: WebItem
     let newPhotos: [UUID]
+    var newVideos: [VideoClip] = []
     let version: String?
 }
 
@@ -99,22 +104,22 @@ extension Inspection {
         var changes: [SyncMutation] = []
         for item in local {
             guard let other = remote.items.first(where: { $0.id == item.id }) else {
-                changes.append(SyncMutation(item: item, newPhotos: item.photos, version: nil))
+                changes.append(SyncMutation(item: item, newPhotos: item.photos, newVideos: item.clips, version: nil))
                 continue
             }
             if other.matches(item) { continue } // also recovers an acknowledgement lost after a write
             guard let base = baseline.first(where: { $0.id == item.id }) else { throw SyncFailure.conflict }
             if item.matches(base) && !isApproved {
-                guard other.photos.starts(with: base.photos), other.form == base.form,
+                guard other.clips.starts(with: base.clips), other.photos.starts(with: base.photos), other.form == base.form,
                       (findings.first { $0.id == item.id }?.step == nil || item.name == other.name)
                 else { throw SyncFailure.unsupported }
                 continue
             }
             guard other.matches(base), other.version != nil else { throw SyncFailure.conflict }
             guard item.name == base.name, item.form == base.form, item.photos.starts(with: base.photos),
-                  !base.photos.isEmpty || item.photos.isEmpty else { throw SyncFailure.unsupported }
+                  item.clips.starts(with: base.clips), !base.photos.isEmpty || !base.clips.isEmpty || item.photos.isEmpty else { throw SyncFailure.unsupported }
             changes.append(SyncMutation(item: item, newPhotos: Array(item.photos.dropFirst(base.photos.count)),
-                                        version: other.version))
+                                        newVideos: Array(item.clips.dropFirst(base.clips.count)), version: other.version))
         }
         if !changes.isEmpty, let published = remote.approval, published != web?.approval {
             throw SyncFailure.conflict

@@ -58,6 +58,8 @@ struct Workspace: View {
 
     @State private var spokenItem: Finding?
     @State private var spokenArea = ""
+    @State private var videoMode = false
+    @State private var savingVideo = false
     @State private var snap = false
     @State private var photoReply: String?
     @State private var requestingCamera = false
@@ -165,10 +167,13 @@ struct Workspace: View {
                 if let prompt = job.nextPrompt { return "Next, " + prompt }
                 return "Review your findings."
             case .cancel:
-                guard spokenItem != nil else { return "No pending item." }
+                guard let discarded = spokenItem else { return "No pending item." }
                 var next = journal ?? VoiceJournal(inspectionID: job.id)
                 next.pending = nil
                 try persistJournal(next)
+                for clip in discarded.clips where !job.findings.contains(where: { $0.clips.contains(clip) }) {
+                    archive.eraseClip(clip.id)
+                }
                 failure = ""
                 return "Draft discarded."
             case .confirm:
@@ -203,7 +208,8 @@ struct Workspace: View {
                 draft.dictate(words)
                 try stage(draft)
                 return VoiceWalkthrough.noteReply
-            case .photo:
+            case .photo, .video:
+                videoMode = intent == .video
                 guard phase == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else {
                     failure = "Open the app on a device with a camera."
                     return failure
@@ -213,11 +219,13 @@ struct Workspace: View {
                 command.stop()
                 requestingCamera = true
                 Task {
-                    let allowed = await AVCaptureDevice.requestAccess(for: .video)
+                    let allowed: Bool
+                    if videoMode { allowed = await VideoRecorder.permission() }
+                    else { allowed = await AVCaptureDevice.requestAccess(for: .video) }
                     requestingCamera = false
                     if allowed && phase == .active && handsScreen { snap = true }
                     else {
-                        failure = "Camera unavailable. Check camera permissions."
+                        failure = videoMode ? "Check camera and microphone access." : "Camera unavailable. Check camera permissions."
                         bindVoice()
                         if restartVoice && phase == .active { command.arm() }
                         restartVoice = false
@@ -312,7 +320,7 @@ struct Workspace: View {
     private var hands: some View {
         HandsFreeCapture(job: job, draft: spokenItem, voice: command, failure: failure,
                          pendingUnlock: waitingForUnlock, cameraBusy: requestingCamera || snap,
-                         takePhoto: { _ = handle(.photo) },
+                         takePhoto: { _ = handle(.photo) }, takeVideo: { _ = handle(.video) },
                          toggle: { if command.handsFree { command.stop("Paused") } else { startVoice() } },
                          edit: {
                              if let item = spokenItem { open(.edit, item) }
@@ -347,6 +355,10 @@ struct Workspace: View {
                         .font(.title3.bold()).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 62)
                         .background(Color(red: 0.045, green: 0.105, blue: 0.19), in: RoundedRectangle(cornerRadius: 15))
+                }
+                AdaptiveRow(spacing: 10) {
+                    CaptureTile(title: "Record video", symbol: "video") { open(.video) }
+                    CaptureTile(title: "Choose videos", symbol: "film") { open(.videos) }
                 }
                 AdaptiveRow(spacing: 10) {
                     CaptureTile(title: "Photos", symbol: "photo") { open(.library) }
@@ -565,13 +577,45 @@ struct Workspace: View {
             }
             restartVoice = false
         }) {
-            Camera { image in
-                if let image {
-                    receivePhoto(image)
-                    photoReply = failure.isEmpty ? VoiceWalkthrough.photoReply : "Could not add photo."
+            if videoMode {
+                VideoRecorder { url in
+                    guard let url else { snap = false; return }
+                    guard !savingVideo else { return }
+                    savingVideo = true
+                    let owner = job.id
+                    Task {
+                        defer {
+                            try? FileManager.default.removeItem(at: url)
+                            savingVideo = false
+                            snap = false
+                        }
+                        do {
+                            let clip = try await ClipCodec.compress(url, into: archive)
+                            do {
+                                guard job.id == owner && !job.isApproved else { throw SyncFailure.conflict }
+                                var draft = spokenItem ?? Finding()
+                                draft.clips.append(clip)
+                                try stage(draft)
+                            } catch { archive.eraseClip(clip.id); throw error }
+                            failure = ""
+                            photoReply = "Video added. Add a note or save item."
+                        } catch {
+                            failure = error.localizedDescription
+                            photoReply = "Could not add the video."
+                        }
+                    }
+                }.ignoresSafeArea().overlay {
+                    if savingVideo { ProgressView("Saving video…").padding().background(.regularMaterial) }
                 }
-                snap = false
-            }.ignoresSafeArea()
+            } else {
+                Camera { image in
+                    if let image {
+                        receivePhoto(image)
+                        photoReply = failure.isEmpty ? VoiceWalkthrough.photoReply : "Could not add photo."
+                    }
+                    snap = false
+                }.ignoresSafeArea()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             flushVoice()
@@ -703,6 +747,7 @@ struct Editor: View {
     @State private var loading = false
     @State private var failure = ""
     @State private var restored = false
+    @State private var addedClips: [VideoClip] = []
     @State private var added: [UUID] = []
 
     @State private var closing = false
@@ -762,6 +807,7 @@ struct Editor: View {
         do {
             voice.stop()
             try finishEditor()
+            for clip in addedClips { archive.eraseClip(clip.id) }
             for id in added { try? FileManager.default.removeItem(at: archive.photo(id)) }
         } catch { failure = error.localizedDescription }
     }
@@ -849,8 +895,13 @@ struct Editor: View {
                 PhotoEditor(item: $item, added: $added, camera: openCamera, library: { gallery = true },
                             selected: $selected, removing: $removing)
                     .disabled(voice.recording || loading)
+                if item.isForm != true {
+                    VideoEvidence(item: $item, loading: $loading, failure: $failure, added: $addedClips,
+                                  launch: launch, checkpoint: checkpoint)
+                        .disabled(voice.recording || loading)
+                }
                 if loading { ProgressView() }
-                noteEditor
+                noteEditor.disabled(loading)
                 if item.isForm != true { rating }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
             }.frame(maxWidth: 620, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
@@ -866,6 +917,8 @@ struct Editor: View {
                 do {
                     try save(item)
                     // Once committed, cancellation must never unlink saved evidence.
+                    for clip in addedClips where !item.clips.contains(clip) { archive.eraseClip(clip.id) }
+                    addedClips.removeAll()
                     added.removeAll()
                     try finishEditor()
                 }
@@ -889,7 +942,7 @@ struct Editor: View {
             case .camera, .scan: openCamera()
             case .library: gallery = true
             case .note: typing = true
-            case .edit: break
+            case .edit, .video, .videos: break
             }
         }
         .onChange(of: item) { _, _ in checkpoint() }

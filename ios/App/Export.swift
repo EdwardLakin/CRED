@@ -54,6 +54,12 @@ struct ExportScreen: View {
         ScrollView {
             VStack(spacing: 14) {
                 ReportHeading(stage: .export, job: job)
+                if job.findings.contains(where: { !$0.clips.isEmpty }) {
+                    Text(job.web?.approval == nil || job.needsSync
+                         ? "Video links need a synced, signed report. Connect and finish syncing before sharing."
+                         : "Anyone with a video link or QR code can play that clip.")
+                        .font(.footnote).foregroundStyle(Color.credMuted)
+                }
                 if archive.directory != deviceArchive.directory, job.signature?.copyID != nil {
                     SaveStateLabel(state: SaveState(job: job, connected: true, problem: !syncMessage.isEmpty))
                         .font(.footnote)

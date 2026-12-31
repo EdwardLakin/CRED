@@ -8,6 +8,7 @@ struct Finding: Codable, Identifiable, Equatable {
     var id = UUID()
     var note = ""
     var severity: Severity?
+    var videos: [VideoClip]?
     var photoIDs: [UUID] = []
     var recordedAt: Date? = Date()
     var markedCopies: [UUID: UUID]?
@@ -16,7 +17,7 @@ struct Finding: Codable, Identifiable, Equatable {
     var name: String?
     var isForm: Bool?
     var hasEvidence: Bool {
-        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photoIDs.isEmpty
+        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photoIDs.isEmpty || !clips.isEmpty
     }
 
     // Only a leading command can propose a rating. The editor shows it before save.
