@@ -91,7 +91,7 @@ struct Workspace: View {
     private func bindVoice() {
         if visible && checked && !showingAssets && preferences.voice && screen == .capture && !job.isApproved &&
             recovered == nil && editing == nil && !snap && !requestingCamera && !details && !confirmEdit && !discardSpoken {
-            command.setContext(scope, context: {
+            command.setContext(scope, hasDraft: { spokenItem != nil }, context: {
                 let recent = job.findings.suffix(4).map { item in
                     "\(item.displayTitle.prefix(80)): \(item.note.prefix(180))"
                 }.joined(separator: "\n")
