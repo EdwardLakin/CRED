@@ -148,7 +148,11 @@ final class VoiceInspectionTests: XCTestCase {
         let replies = try walkthrough()
         let renderer = VoiceARenderer(resources: Bundle(for: VoiceInspectionTests.self).resourceURL)
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+        let start = Date()
+        await renderer.prepare()
+        print("VOICE-A warmup seconds", Date().timeIntervalSince(start))
         for (i, reply) in replies.enumerated() {
+            let began = Date()
             let pcm = try await renderer.render(reply)
             XCTAssertTrue(pcm.allSatisfy { $0.isFinite && abs($0) <= 1 })
             let rms = sqrt(pcm.reduce(0.0) { $0 + Double($1 * $1) } / Double(pcm.count))
@@ -163,7 +167,7 @@ final class VoiceInspectionTests: XCTestCase {
             do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
             let file = try AVAudioFile(forReading: url)
             XCTAssertEqual(file.length, Int64(pcm.count))
-            print("VOICE-A:", i, "frames", file.length, "rms", rms)
+            print("VOICE-A:", i, "frames", file.length, "rms", rms, "seconds", Date().timeIntervalSince(began))
         }
     }
 }

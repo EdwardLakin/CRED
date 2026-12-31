@@ -9,6 +9,12 @@ actor VoiceARenderer {
     private var engine: SherpaOnnxOfflineTtsWrapper?
     private var cached: (text: String, options: SpeechOptions, samples: [Float])?
 
+    // Pay first-inference costs while listening for the wake word.
+    func prepare() {
+        guard engine == nil else { return }
+        _ = try? render("Ready.")
+    }
+
     func render(_ text: String, options: SpeechOptions = SpeechOptions()) throws -> [Float] {
         try Task.checkCancellation()
         if let cached, cached.text == text, cached.options == options { return cached.samples }

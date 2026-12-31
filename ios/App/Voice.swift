@@ -227,6 +227,9 @@ final class Voice: ObservableObject {
                 try buildEngine()
                 observeAudio()
                 monitor()
+                if handsFree, reply == nil {
+                    Task(priority: .utility) { await VoiceARenderer.shared.prepare() }
+                }
                 if let reply, handsFree { speak(reply, expectsAnswer: reply.hasSuffix("?")) }
                 else { beginRecognition(prompt: false) }
             } catch { stop("Could not start the microphone. Tap Resume or type your note.") }
@@ -483,6 +486,7 @@ final class Voice: ObservableObject {
                         }
                     }
                 }
+                self.watchReply(current, seconds: Double(buffer.frameLength) / format.sampleRate + 5, timeout: "Playback interrupted. " + reply)
                 player.play()
             } catch {
                 guard let self, self.cycle == current, !Task.isCancelled else { return }
@@ -491,13 +495,18 @@ final class Voice: ObservableObject {
                 self.status = "Voice A unavailable. " + reply
             }
         }
-        // Bound model initialization and playback; never leave the mic gated forever.
+        // Model startup must never consume the time needed to play the reply.
+        watchReply(current, seconds: 25, timeout: "Voice took too long. " + reply)
+    }
+    private func watchReply(_ current: UUID, seconds: Double, timeout: String) {
+        deadline?.cancel()
         deadline = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(25))
+            try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled, self.cycle == current else { return }
             self.renderTask?.cancel()
             self.player?.stop()
             self.beginRecognition(prompt: false)
+            if self.engine?.isRunning == true { self.status = timeout }
         }
     }
     private func monitor() {
