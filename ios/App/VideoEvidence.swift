@@ -139,7 +139,11 @@ struct VideoEvidence: View {
                 loading = true
                 failure = ""
                 Task {
-                    defer { loading = false; recording = false }
+                    defer {
+                        try? FileManager.default.removeItem(at: url)
+                        loading = false
+                        recording = false
+                    }
                     do { try await attach(url) } catch { failure = error.localizedDescription }
                 }
             }.ignoresSafeArea().overlay { if loading { ProgressView("Saving video…").padding().background(.regularMaterial) } }

@@ -584,7 +584,11 @@ struct Workspace: View {
                     savingVideo = true
                     let owner = job.id
                     Task {
-                        defer { savingVideo = false; snap = false }
+                        defer {
+                            try? FileManager.default.removeItem(at: url)
+                            savingVideo = false
+                            snap = false
+                        }
                         do {
                             let clip = try await ClipCodec.compress(url, into: archive)
                             do {
