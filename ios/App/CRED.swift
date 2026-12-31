@@ -131,7 +131,7 @@ struct Workspace: View {
                 }
                 if spokenItem != nil {
                     guard intent == .saveAndReview else {
-                        return "Your last finding is still a draft. Say save and review, or keep editing."
+                        return VoiceWalkthrough.reviewPrompt
                     }
                     let result = handle(.confirm)
                     guard spokenItem == nil && !waitingForUnlock else { return result }
@@ -146,6 +146,7 @@ struct Workspace: View {
                 let room = String(area.prefix(120))
                 try stage(VoiceWalkthrough.finding(in: job, area: room, words: words))
                 spokenArea = room
+                return VoiceWalkthrough.observationReply(room)
             case .area(let area):
                 guard spokenItem == nil else { return "Save or cancel the current item first." }
                 spokenArea = String(area.prefix(120))
@@ -196,10 +197,12 @@ struct Workspace: View {
             case .new(let words):
                 guard spokenItem == nil else { return "Save item, add note, or cancel item first." }
                 try stage(VoiceWalkthrough.finding(in: job, area: spokenArea, words: words))
+                if job.profile?.property == true { return VoiceWalkthrough.observationReply(spokenArea) }
             case .append(let words):
                 var draft = spokenItem ?? Finding()
                 draft.dictate(words)
                 try stage(draft)
+                return VoiceWalkthrough.noteReply
             case .photo:
                 guard phase == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else {
                     failure = "Open the app on a device with a camera."
@@ -224,9 +227,7 @@ struct Workspace: View {
             case .unknown: return "Say add finding, add note, take photo, or save item."
             }
             guard let draft = spokenItem else { return nil }
-            let rating = draft.severity?.rawValue ?? "unrated"
-            let target = draft.step?.rawValue ?? "Finding"
-            return "\(target), \(rating). \(draft.note.suffix(160)). Say save item, add note, or take photo."
+            return VoiceWalkthrough.draftReply(draft)
         } catch {
             failure = error.localizedDescription
             return "Could not finish saving. Check the screen."
@@ -239,11 +240,7 @@ struct Workspace: View {
                 failure = "Photo unavailable."
                 return
             }
-            var draft = spokenItem ?? Finding()
-            let id = UUID()
-            try data.write(to: archive.photo(id), options: [.atomic, .completeFileProtection])
-            draft.photoIDs.append(id)
-            try stage(draft)
+            try VoiceWalkthrough.attach(data, to: spokenItem, archive: archive) { try stage($0) }
             failure = ""
         } catch { failure = error.localizedDescription }
     }
@@ -522,7 +519,7 @@ struct Workspace: View {
         .modifier(AssetPresentation(active: $showingAssets, request: $assetRequest, inspection: storedJob,
             archive: archive, voice: command, guided: handsScreen, save: saveAssets, closed: {
                 bindVoice()
-                if handsScreen { command.askAsset("What do you see?") }
+                if handsScreen { command.askAsset(VoiceWalkthrough.capturePrompt) }
             }))
         .settingsError($revisionError)
         .confirmationDialog("Edit this report?", isPresented: $confirmEdit, titleVisibility: .visible) {
@@ -571,7 +568,7 @@ struct Workspace: View {
             Camera { image in
                 if let image {
                     receivePhoto(image)
-                    photoReply = failure.isEmpty ? "Photo added. Another photo, add note, or save item?" : "Could not add photo."
+                    photoReply = failure.isEmpty ? VoiceWalkthrough.photoReply : "Could not add photo."
                 }
                 snap = false
             }.ignoresSafeArea()

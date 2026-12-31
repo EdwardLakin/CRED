@@ -84,7 +84,7 @@ struct AssetEditor: View {
         switch step {
         case .cover:
             if let address = spokenAddress {
-                return "Starting a \(profile.kind) inspection at \(address). Would you like a cover photo?"
+                return VoiceWalkthrough.coverPrompt(profile.kind, address)
             }
             return "Would you like a cover photo of the \(profile.kind.prefix(50))?"
         case .location: return "Use your current location to suggest the property address?"

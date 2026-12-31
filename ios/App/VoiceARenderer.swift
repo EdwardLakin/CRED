@@ -4,6 +4,8 @@ import SherpaOnnx
 /// Serialize model initialization and inference off the audio and UI actors.
 actor VoiceARenderer {
     static let shared = VoiceARenderer()
+    private let resources: URL?
+    init(resources: URL? = Bundle.main.resourceURL) { self.resources = resources }
     private var engine: SherpaOnnxOfflineTtsWrapper?
     private var cached: (text: String, options: SpeechOptions, samples: [Float])?
 
@@ -49,7 +51,7 @@ actor VoiceARenderer {
 
     private func loadEngine() throws -> SherpaOnnxOfflineTtsWrapper {
         if let engine { return engine }
-        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("VoiceAModel", isDirectory: true)
+        guard let dir = resources?.appendingPathComponent("VoiceAModel", isDirectory: true)
         else { throw RenderError.modelUnavailable }
         func asset(_ name: String) throws -> String {
             let path = dir.appendingPathComponent(name).path
