@@ -375,6 +375,11 @@ test('native clips require valid bounded video, verified storage, signed evidenc
   f.tables.ios_signed_reports.push({organization_id:organizationID,session_id:remote.id,revision:remote.revision})
   assert.equal((await f.watch({...clip,key:randomUUID()})).status,404)
   assert.equal((await f.watch(clip)).status,200)
+  const replacement=randomUUID()
+  f.tables.capture_items[0].source_metadata.playbackKey=replacement
+  assert.equal((await f.watch({...clip,key:replacement})).status,404)
+  assert.equal((await f.call('read')).approval,null)
+  f.tables.capture_items[0].source_metadata.playbackKey=clip.key
   f.tables.capture_items[0].technician_note='Changed'
   assert.equal((await f.watch(clip)).status,404)
   f.tables.capture_items[0].deleted_at='today'
