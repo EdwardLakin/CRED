@@ -305,14 +305,14 @@ export async function validateCaptureBillingAccess(
   for (const file of files) {
     const size = Number(file.size)
     const mimeType = file.mimeType.trim().toLowerCase()
-    const isVideoUpload = mimeTypeIsVideo(mimeType)
+    const isVideoUpload = mimeType === "video/mp4" || mimeTypeIsVideo(mimeType)
     const limits = getPlanLimits(billingAccess.access.plan)
     const maxAllowedFileSize = Math.min(
       isVideoUpload ? limits.maxVideoFileSizeBytes : limits.maxCaptureFileSizeBytes,
       CAPTURE_BUCKET_MAX_BYTES,
     )
 
-    const knownAllowedMime = Object.values(ALLOWED_MIME_TYPES).some((types) =>
+    const knownAllowedMime = mimeType === "video/mp4" || Object.values(ALLOWED_MIME_TYPES).some((types) =>
       types.includes(mimeType),
     )
 

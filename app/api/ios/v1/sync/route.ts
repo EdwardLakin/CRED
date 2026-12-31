@@ -1,3 +1,4 @@
+import { validMovie } from '@/features/ios/movie'
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
@@ -14,15 +15,17 @@ import { approvalInput, evidenceRevision, receipt } from '@/features/ios/receipt
 import { latest, signedAction, signedArchive } from '@/features/ios/signed'
 
 const id = z.uuid().transform(value => value.toLowerCase())
-const media = z.object({ id, size: z.int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
+const clip = z.object({ id, key:id })
+const videoMetadata = z.object({ playbackKey:id })
+const media = z.object({ id, video:z.boolean().optional(), size: z.int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
 const item = z.object({
   id, name: z.string().max(250), note: z.string().max(2000),
   severity: z.enum(['low','medium','high','critical']).nullish(),
-  form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100),
+  form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100), videos:z.array(clip).max(100).default([]),
 })
 const input = z.object({
-  op: z.enum(['identity','list','open','read','upload','download','put','prepare','approve','retrieve','finals','revision','delete']),
-  userID: id.optional(), organizationID: id.optional(), session: id.optional(),
+  op: z.enum(['identity','list','open','read','upload','download','put','videoUpload','videoPut','prepare','approve','retrieve','finals','revision','delete']),
+  supportsVideo: z.boolean().optional(), userID: id.optional(), organizationID: id.optional(), session: id.optional(),
   title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
   date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
   assetVersion:id.optional(), approval:approvalInput.optional(), baseID:id.nullish(),
@@ -122,10 +125,11 @@ export async function POST(request: Request) {
     }
     const bucket = db.storage.from('documentation-captures')
     const prefix = `organizations/${org}/sessions/${sid}/captures/`
-    const path = (file: z.infer<typeof media>) => prefix + 'ios-' + file.id + '-' + file.digest + '.jpg'
+    const path = (file: z.infer<typeof media>) => prefix + 'ios-' + file.id + '-' + file.digest + (file.video ? '.mp4' : '.jpg')
     const allowed = async (files: z.infer<typeof media>[]) => validateCaptureBillingAccess(sid,
-      files.map(f => ({ size:f.size, mimeType:'image/jpeg' })))
-    if (b.op === 'upload' && b.file) {
+      files.map(f => ({ size:f.size, mimeType:f.video ? 'video/mp4' : 'image/jpeg' })))
+    if ((b.op === 'upload' || b.op === 'videoUpload') && b.file) {
+      if ((b.op === 'videoUpload') !== !!b.file.video || (b.file.video && b.file.size > 48*1024*1024)) return conflict()
       const access = await allowed([b.file])
       if (!access.ok) return fail(access.error || 'Storage limit reached.',403)
       const key = path(b.file)
@@ -136,7 +140,7 @@ export async function POST(request: Request) {
       return reply({ url:signed.data.signedUrl })
     }
     const rows = () => db.from('capture_items')
-      .select('id,documentation_item_id,attachment_order,technician_note,severity,note_source,storage_path,thumbnail_path,mime_type,file_size_bytes,captured_at,updated_at,report_order,include_in_report,type,content_hash_sha256,evidence_review_status')
+      .select('id,documentation_item_id,attachment_order,technician_note,severity,note_source,storage_path,source_metadata,thumbnail_path,mime_type,file_size_bytes,captured_at,updated_at,report_order,include_in_report,type,content_hash_sha256,evidence_review_status')
       .eq('organization_id',org).eq('documentation_session_id',sid).is('deleted_at',null)
     if (b.op === 'download' && b.photo) {
       const { data: photo } = await rows().eq('id',b.photo).maybeSingle()
@@ -148,9 +152,9 @@ export async function POST(request: Request) {
           .is('deleted_at',null).maybeSingle()
         if (group.error || !group.data?.include_in_report || group.data.review_status === 'excluded') return conflict()
         // Copy the visible image into the new revision. The signed source keeps its untouched original.
-        const key = photo.thumbnail_path?.startsWith(prefix+'markup-'+photo.id+'-') ? photo.thumbnail_path : photo.storage_path
+        const key = photo.mime_type!=='video/mp4' && photo.thumbnail_path?.startsWith(prefix+'markup-'+photo.id+'-') ? photo.thumbnail_path : photo.storage_path
         const info = await bucket.info(key)
-        if (info.error || !info.data?.contentType?.startsWith('image/') || !info.data.size ||
+        if (info.error || !(photo.mime_type==='video/mp4' ? info.data.contentType==='video/mp4' : info.data.contentType?.startsWith('image/')) || !info.data.size ||
             info.data.size > 50*1024*1024) return conflict()
         const signed = await bucket.createSignedUrl(key,120)
         if (signed.error) return unavailable()
@@ -162,7 +166,7 @@ export async function POST(request: Request) {
         }
         return reply({url:signed.data.signedUrl,size:info.data.size,digest})
       }
-      if (!photo.mime_type?.startsWith('image/')) return conflict()
+      if (photo.mime_type !== 'video/mp4' && !photo.mime_type?.startsWith('image/')) return conflict()
       const signed = await bucket.createSignedUrl(photo.storage_path,120)
       if (signed.error) return unavailable()
       return reply({url:signed.data.signedUrl,size:photo.file_size_bytes,digest:photo.content_hash_sha256})
@@ -183,8 +187,11 @@ export async function POST(request: Request) {
         groups.data.some(g => !g.include_in_report || g.review_status === 'excluded') ||
         captures.data.some(c => !c.include_in_report || c.evidence_review_status === 'excluded' ||
           !groups.data.some(g => g.id === c.documentation_item_id) ||
-          (c.storage_path ? !(c.mime_type?.startsWith('image/') || (copying && !c.mime_type && c.type === 'photo')) : c.type !== 'text_note'))) {
+          (c.storage_path ? !((c.mime_type==='video/mp4' && videoMetadata.safeParse(c.source_metadata).success) || c.mime_type?.startsWith('image/') || (copying && !c.mime_type && c.type === 'photo')) : c.type !== 'text_note'))) {
       return fail('This session includes excluded or unsupported evidence. Continue on the web.')
+    }
+    if (!b.supportsVideo && captures.data.some(c=>c.mime_type==='video/mp4')) {
+      return fail('Update CRED to open this inspection with video evidence.',422)
     }
     const entries = groups.data.flatMap(g => {
       const attachments = captures.data.filter(c => c.documentation_item_id === g.id)
@@ -192,7 +199,10 @@ export async function POST(request: Request) {
       if (!first) return []
       return [{ id:g.id, name:g.title || '', note:first.technician_note || '', severity:first.severity,
         at:Date.parse(first.captured_at), form:g.item_kind === 'document', voice:first.note_source === 'voice',
-        photos:attachments.filter(c => c.storage_path).map(c => c.id), version:first.updated_at }]
+        photos:attachments.filter(c => c.storage_path && c.mime_type!=='video/mp4').map(c => c.id),
+        videos:attachments.filter(c=>c.mime_type==='video/mp4').map(c=>({
+          id:c.id,key:videoMetadata.parse(c.source_metadata).playbackKey
+        })), version:first.updated_at }]
     })
     if (b.op === 'revision') {
       if (!entries.length) return conflict()
@@ -213,27 +223,33 @@ export async function POST(request: Request) {
         date:Date.parse(session.created_at || '') || 0, items:entries })
     }
     const v = b.value
-    if (b.op !== 'put' || !v || (!v.note.trim() && !v.photos.length) || new Set(v.photos).size !== v.photos.length) {
+    if (!v || b.op !== (v.videos.length ? 'videoPut' : 'put') || (v.form && v.videos.length) ||
+        (!v.note.trim() && !v.photos.length && !v.videos.length) ||
+        new Set([...v.photos,...v.videos.map(c=>c.id)]).size !== v.photos.length+v.videos.length) {
       return fail('Invalid observation.',422)
     }
     const existing = entries.find(e => e.id === v.id)
     const group = groups.data.find(g => g.id === v.id)
     if (group && (group.review_status !== 'unreviewed' || (group.title || '') !== v.name)) return conflict()
     if (existing && (existing.version !== b.version || existing.form !== v.form ||
-        !existing.photos.every((p,i) => p === v.photos[i]) || (!existing.photos.length && v.photos.length))) return conflict()
+        !existing.photos.every((p,i) => p === v.photos[i]) || !existing.videos.every((c,i)=>c.id===v.videos[i]?.id && c.key===v.videos[i]?.key) ||
+        (!existing.photos.length && !existing.videos.length && v.photos.length))) return conflict()
     if (!existing && b.version) return conflict()
-    const more = v.photos.slice(existing?.photos.length ?? 0)
+    const more = [
+      ...v.photos.slice(existing?.photos.length ?? 0).map(id=>({id,video:false})),
+      ...v.videos.slice(existing?.videos.length ?? 0).map(c=>({id:c.id,video:true}))
+    ]
     const files = b.files ?? []
-    if (more.length !== files.length || more.some((p,i) => files[i].id !== p)) return conflict()
+    if (more.length !== files.length || more.some((p,i) => files[i].id !== p.id || !!files[i].video !== p.video || (p.video && files[i].size>48*1024*1024))) return conflict()
     const access = await allowed(files)
     if (!access.ok) return fail(access.error || 'Storage limit reached.',403)
     for (const f of files) {
       const info = await bucket.info(path(f))
-      if (info.error || info.data.size !== f.size || info.data.contentType !== 'image/jpeg') return conflict()
+      if (info.error || info.data.size !== f.size || info.data.contentType !== (f.video ? 'video/mp4' : 'image/jpeg')) return conflict()
       const object = await bucket.download(path(f))
       if (object.error) return unavailable()
       const bytes = Buffer.from(await object.data.arrayBuffer())
-      if (bytes[0] !== 255 || bytes[1] !== 216 || createHash('sha256').update(bytes).digest('hex') !== f.digest) return conflict()
+      if ((f.video ? !validMovie(bytes) : bytes[0] !== 255 || bytes[1] !== 216) || createHash('sha256').update(bytes).digest('hex') !== f.digest) return conflict()
     }
     const current = await lookup()
     if (current.error || current.data?.status !== 'capturing' || current.data.review_status !== 'draft') return conflict()
@@ -255,17 +271,19 @@ export async function POST(request: Request) {
     if (files.length || !existing) {
       const order = Math.max(0,...captures.data.map(c => c.report_order || 0))
       const additions: Database['public']['Tables']['capture_items']['Insert'][] = (files.length ? files : [null]).map((f,i) => {
-        const position = (existing?.photos.length ?? 0)+i+1
+        const position = captures.data.filter(c=>c.documentation_item_id===v.id).length+i+1
         const note = position === 1 ? v.note || null : null
         return { ...scope, id:f?.id ?? v.id, documentation_item_id:v.id, attachment_order:position,
           attachment_kind:!f ? 'note' : v.form ? 'document' : position === 1 ? 'primary' : 'supporting',
-          type:!f ? 'text_note' : v.form ? 'document' : 'photo', media_kind:f ? 'image' : 'note',
+          type:!f ? 'text_note' : f.video ? 'video' : v.form ? 'document' : 'photo',
+          media_kind:!f ? 'note' : f.video ? 'video' : 'image',
+          ...(f?.video ? {source_metadata:{playbackKey:v.videos.find(c=>c.id===f.id)!.key}} : {}),
           captured_at:new Date(v.at).toISOString(), technician_note:note, note_source:v.voice ? 'voice' : 'manual',
           transcript_status:note ? 'completed' : 'not_started', transcript:v.voice ? note : null,
           severity:position === 1 ? v.severity ?? null : null, report_order:order+i+1,
           ai_status:f ? 'needs_review' : 'extracted', processing_status:'saved',
-          storage_path:f ? path(f) : null, original_filename:f ? f.id+'.jpg' : null,
-          mime_type:f ? 'image/jpeg' : null, file_size_bytes:f?.size ?? null, content_hash_sha256:f?.digest ?? null }
+          storage_path:f ? path(f) : null, original_filename:f ? f.id+(f.video ? '.mp4' : '.jpg') : null,
+          mime_type:!f ? null : f.video ? 'video/mp4' : 'image/jpeg', file_size_bytes:f?.size ?? null, content_hash_sha256:f?.digest ?? null }
       })
       const inserted = await db.from('capture_items').insert(additions)
       if (inserted.error) return inserted.error.code === '23505' ? conflict() : unavailable()
