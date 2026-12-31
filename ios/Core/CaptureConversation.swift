@@ -7,7 +7,7 @@ struct CaptureConversation {
 
     // Only called during inspection capture, after wake and setup routing.
     // Give existing commands priority and consume a request on the next turn.
-    mutating func capture(_ intent: VoiceIntent, input: String, wake: AssistantWake) -> VoiceIntent {
+    mutating func capture(_ intent: VoiceIntent, input: String, wake: AssistantWake, hasDraft: Bool = false) -> VoiceIntent {
         let requested = awaitingDescription
         awaitingDescription = false
         guard intent == .unknown else { return intent }
@@ -28,15 +28,16 @@ struct CaptureConversation {
         let tokens = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         guard !input.contains("?"), let first = tokens.first,
               !Self.reservedStarts.contains(String(first)),
+              !tokens.contains("if"), !tokens.contains("suppose"), !tokens.contains("assuming"),
               words.count <= 500, tokens.count >= 2 else { return .unknown }
         if requested || tokens.contains(where: { Self.defects.contains(String($0)) }) {
-            return .new(words)
+            return hasDraft ? .append(words) : .new(words)
         }
         return .unknown
     }
 
     private static let reservedStarts: Set<String> = [
-        "who", "what", "where", "when", "why", "how", "which", "whose", "is", "isn", "are", "was", "were",
+        "supposing", "imagine", "hypothetically", "unless", "who", "what", "where", "when", "why", "how", "which", "whose", "is", "isn", "are", "was", "were",
         "can", "could", "should", "would", "will", "has", "have", "had", "do", "does", "did", "any",
         "add", "new", "save", "review", "cancel", "discard", "stop", "finish", "start", "end", "take",
         "show", "tell", "read", "list", "repeat", "change", "set", "mark", "delete", "remove", "edit",
