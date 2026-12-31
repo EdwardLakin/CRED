@@ -45,7 +45,18 @@ targets:
   CREDReportTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Core, SimulatorTests, App/Report.swift, App/EvidenceImage.swift]
+    sources:
+      - Core
+      - SimulatorTests
+      - App/Report.swift
+      - App/EvidenceImage.swift
+      - App/VoiceARenderer.swift
+      - path: Generated/VoiceAModel
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: SherpaONNX
+        product: sherpa-onnx
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.profixiq.cred.reporttests

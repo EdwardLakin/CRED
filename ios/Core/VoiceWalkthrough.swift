@@ -61,3 +61,38 @@ enum VoiceWalkthrough {
         return parts
     }
 }
+
+extension VoiceWalkthrough {
+    static let photoReply = "Photo added. Another photo, add note, or save item?"
+    static let noteReply = "Note added. Anything else?"
+    static let reviewPrompt = "Your last finding is still a draft. Say save and review, or keep editing."
+    static let capturePrompt = "What do you see?"
+
+    static func coverPrompt(_ kind: String, _ address: String) -> String {
+        "Starting a \(kind) inspection at \(address). Would you like a cover photo?"
+    }
+
+    static func observationReply(_ area: String) -> String {
+        area.isEmpty ? "Got it. You can add a photo or save that." : "Got it for \(area). You can add a photo or save that."
+    }
+
+    static func draftReply(_ draft: Finding) -> String {
+        let rating = draft.severity?.rawValue ?? "unrated"
+        let target = draft.step?.rawValue ?? "Finding"
+        return "\(target), \(rating). \(draft.note.suffix(160)). Say save item, add note, or take photo."
+    }
+
+    static func attach(_ jpeg: Data, to pending: Finding?, archive: Archive,
+                       stage: (Finding) throws -> Void) throws {
+        var draft = pending ?? Finding()
+        let id = UUID()
+        let url = archive.photo(id)
+        try jpeg.write(to: url, options: [.atomic, .completeFileProtection])
+        draft.photoIDs.append(id)
+        do { try stage(draft) }
+        catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+}
