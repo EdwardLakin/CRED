@@ -16,6 +16,24 @@ final class VoiceInspectionTests: XCTestCase {
         return try XCTUnwrap(bitmap.jpegData(compressionQuality: 0.9))
     }
 
+    func testClipPDFAndRevision() throws {
+        try archive.write([])
+        var job = Inspection(asset: "Roof", customer: "", inspector: "Pat")
+        let clip = VideoClip()
+        try image(.blue).write(to: archive.poster(clip.id))
+        try Data([1]).write(to: archive.movie(clip.id))
+        job.save(Finding(videos: [clip]))
+        let signed = try XCTUnwrap(job.approvedCopy(inspector: "Pat", ink: image(.black), confirmed: true))
+        let data = try Report.render(signed, draft: false, archive: archive)
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        let links = (0..<pdf.pageCount).flatMap { pdf.page(at: $0)?.annotations ?? [] }
+        XCTAssertTrue(links.contains { $0.url == clip.playback || ($0.action as? PDFActionURL)?.url == clip.playback })
+        let copy = try archive.revision(of: signed)
+        let cloned = try XCTUnwrap(copy.findings.first?.clips.first)
+        XCTAssertNotEqual(cloned.playback, clip.playback)
+        try archive.checkFiles(copy)
+    }
+
     func testFailedStagingLeavesNoDetachedPhoto() throws {
         try archive.write([])
         var attempted: UUID?

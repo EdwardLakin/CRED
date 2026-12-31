@@ -42,6 +42,7 @@ enum VoiceWalkthrough {
         func append(_ item: Finding, label: String) {
             let name = item.name ?? item.step?.rawValue ?? ""
             var details = [label, name, item.severity?.rawValue ?? "", item.note]
+            if !item.clips.isEmpty { details.append(item.clips.count == 1 ? "One video" : "\(item.clips.count) videos") }
             if !item.photoIDs.isEmpty { details.append(item.photoIDs.count == 1 ? "One photo" : "\(item.photoIDs.count) photos") }
             let words = details.filter { !$0.isEmpty }.joined(separator: ". ").split(whereSeparator: { $0.isWhitespace })
             var chunk = ""

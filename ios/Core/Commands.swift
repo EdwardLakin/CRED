@@ -46,7 +46,7 @@ struct AssistantWake: Equatable {
 
 enum VoiceIntent: Equatable {
     case located(String, String), readAll, finishCapture, saveAndReview
-    case wake, stop, next, confirm, cancel, photo, named(String), new(String), append(String), area(String), rating(Severity), readLast, unknown
+    case wake, stop, next, confirm, cancel, photo, video, named(String), new(String), append(String), area(String), rating(Severity), readLast, unknown
 
     static func parse(_ input: String, prompted: Bool, wake: AssistantWake = AssistantWake()) -> Self? {
         let trim = AssistantWake.trim
@@ -70,6 +70,8 @@ enum VoiceIntent: Equatable {
         case "save and review", "save it and review", "save and finish": return .saveAndReview
         case "read back the last finding", "read last finding", "read back last finding": return .readLast
         case "cancel item", "discard item": return .cancel
+        case "record a video", "record video", "take a video", "take video", "record a clip",
+             "record another video", "add a video", "start recording video": return .video
         case "take a photo", "take photo", "take a picture", "take picture", "another photo", "take another picture", "take another photo",
              "add photo", "add a photo", "add another picture", "add another photo", "add another photo to this item",
              "add a photo to this item", "another picture", "same item another photo": return .photo

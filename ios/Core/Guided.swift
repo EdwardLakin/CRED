@@ -120,6 +120,12 @@ struct AccountScope: Codable, Equatable {
 extension Archive {
     func checkFiles(_ inspection: Inspection) throws {
         for finding in inspection.findings {
+            for clip in finding.clips {
+                for url in [movie(clip.id), poster(clip.id)] {
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size > 0 && size <= VideoClip.maxBytes else { throw CocoaError(.fileReadCorruptFile) }
+                }
+            }
             for id in finding.requiredFiles {
                 let values = try photo(id).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else {

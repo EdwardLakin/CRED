@@ -1,7 +1,7 @@
 import SwiftUI
 import VisionKit
 
-enum Launch { case note, library, camera, scan, edit }
+enum Launch { case video, videos, note, library, camera, scan, edit }
 
 extension Appearance {
     var scheme: ColorScheme? {

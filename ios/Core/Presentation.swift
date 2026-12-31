@@ -21,9 +21,10 @@ extension Finding {
     }
     var countLabel: String {
         let n = photoIDs.count
-        if n == 0 { return "Note" }
+        let video = clips.count == 1 ? "1 video" : "\(clips.count) videos"
+        if n == 0 { return clips.isEmpty ? "Note" : video }
         let unit = isForm == true ? "page" : "photo"
-        return "\(n) \(unit)" + (n == 1 ? "" : "s")
+        return "\(n) \(unit)" + (n == 1 ? "" : "s") + (clips.isEmpty ? "" : " · " + video)
     }
 }
 
