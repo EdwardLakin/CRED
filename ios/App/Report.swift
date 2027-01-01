@@ -63,6 +63,71 @@ enum Report {
         return output
     }
 
+
+    // PDF link geometry uses the bottom-left page origin, unlike the UIKit drawing code.
+    private static func linkRect(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: 792 - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    private static func geometry(_ context: CGContext, tint: UIColor) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: CGRect(x: 338, y: 52, width: 274, height: 218))
+        for i in 0..<16 {
+            let x = 352 + CGFloat(i) * 10
+            let y = 171 - CGFloat(i) * 3
+            context.setStrokeColor(tint.withAlphaComponent(i == 0 ? 0.94 : 0.40).cgColor)
+            context.setLineWidth(i == 0 ? 1.6 : 0.7)
+            context.move(to: CGPoint(x: x, y: 270))
+            context.addLine(to: CGPoint(x: x, y: y))
+            context.addLine(to: CGPoint(x: x + 110, y: y - 86))
+            context.addLine(to: CGPoint(x: x + 230, y: y))
+            context.strokePath()
+        }
+        for i in 0..<6 {
+            let x = 434 + CGFloat(i) * 27
+            let y = 224 - CGFloat(i) * 7
+            context.setStrokeColor(tint.withAlphaComponent(0.82).cgColor)
+            context.move(to: CGPoint(x: x, y: 270))
+            context.addLine(to: CGPoint(x: x, y: y))
+            context.addLine(to: CGPoint(x: x + 98, y: y - 77))
+            context.addLine(to: CGPoint(x: x + 196, y: y))
+            context.strokePath()
+        }
+    }
+
+    private static func priorityColor(_ severity: Severity?) -> UIColor {
+        switch severity {
+        case .critical: return UIColor(red: 0.68, green: 0.07, blue: 0.16, alpha: 1)
+        case .high: return UIColor(red: 0.72, green: 0.23, blue: 0.06, alpha: 1)
+        case .medium: return UIColor(red: 0.58, green: 0.32, blue: 0.03, alpha: 1)
+        case .low: return UIColor(red: 0.02, green: 0.42, blue: 0.33, alpha: 1)
+        case nil: return UIColor(red: 0.31, green: 0.39, blue: 0.49, alpha: 1)
+        }
+    }
+
+    private static func badge(_ severity: Severity?, x: CGFloat, y: CGFloat) {
+        let color = priorityColor(severity)
+        color.withAlphaComponent(0.12).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x, y: y, width: 68, height: 20), cornerRadius: 10).fill()
+        let title = (severity?.rawValue.capitalized ?? "Unrated") as NSString
+        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 10), .foregroundColor: color]
+        title.draw(at: CGPoint(x: x + (68 - title.size(withAttributes: attrs).width)/2, y: y + 4), withAttributes: attrs)
+    }
+
+    private static func inkOnPaper(_ signature: UIImage) -> UIImage {
+        // Flatten only the display copy. Preserve the original signed ink separately.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let size = CGSize(width: signature.size.width * signature.scale, height: signature.size.height * signature.scale)
+        return UIGraphicsImageRenderer(size: size, format: format).image { canvas in
+            UIColor.white.setFill()
+            canvas.fill(CGRect(origin: .zero, size: size))
+            signatureInk(signature).draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
     static func render(_ job: Inspection, draft: Bool, archive: Archive) throws -> Data {
         guard job.readyForApproval, draft || (job.reviewed && job.reviewable && job.signature != nil) else {
             throw Failure.draft
@@ -72,6 +137,8 @@ enum Report {
         var missing = false
         let logo = job.business?.logo.flatMap { UIImage(data: $0) }
         if job.business?.logo != nil && logo == nil { throw Failure.missing }
+        let indexed = job.includesIndex
+        var destinations: [Int: Int] = [:]
         var renderedPages = 0
         // Measure pagination without decoding evidence, then draw the numbered pages.
         var count = 0
@@ -114,56 +181,77 @@ enum Report {
                     context.beginPage()
                     number += 1
                     if measuring { count = number } else { renderedPages = number }
-                    let modern = design?.theme == .modern
-                    let minimal = design?.theme == .minimal
-                    if modern {
-                        ink.setFill()
-                        context.fill(CGRect(x: 36, y: 10, width: 540, height: 56))
-                        accent.setFill()
-                        let sash = UIBezierPath()
-                        sash.move(to: CGPoint(x: 326, y: 66))
-                        sash.addLine(to: CGPoint(x: 360, y: 10))
-                        sash.addLine(to: CGPoint(x: 381, y: 10))
-                        sash.addLine(to: CGPoint(x: 347, y: 66))
-                        sash.close()
-                        sash.fill()
+                    if !measuring && number == 1 && indexed {
+                        context.addDestination(withName: "overview", at: CGPoint(x: 0, y: 792))
                     }
-                    var left: CGFloat = modern ? 46 : 36
-                    if let logo {
-                        if modern {
-                            UIColor.white.setFill()
-                            context.fill(CGRect(x: 43, y: 17, width: 54, height: 42))
+                    let hero = indexed && number == 1
+                    let modern = design == nil || design?.theme == .modern
+                    let dark = modern && hero
+                    let foreground: UIColor = dark ? .white : ink
+                    if hero {
+                        (dark ? ink : accent.withAlphaComponent(0.065)).setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 612, height: 270))
+                        if let cover = job.profile?.cover {
+                            if !measuring {
+                                if let image = photoPreview(archive, cover, size: 1200) {
+                                    draw(image, in: CGRect(x: 363, y: 62, width: 213, height: 185))
+                                } else { missing = true }
+                            }
+                        } else if design?.theme != .minimal {
+                            geometry(context.cgContext, tint: dark ? UIColor(red: 0.43, green: 0.76, blue: 1, alpha: 1) : accent)
                         }
-                        draw(logo, in: CGRect(x: modern ? 44 : 36, y: 18, width: 52, height: 40))
-                        left = modern ? 106 : 98
                     }
-                    if logo == nil, (job.business?.name.trimmed ?? "").isEmpty,
-                       let mark = UIImage(named: "CredWordmark", in: .main,
-                                          compatibleWith: UITraitCollection(userInterfaceStyle: modern ? .dark : .light)) {
-                        mark.draw(in: CGRect(x: left, y: 24, width: 91, height: 28))
-                    } else {
-                        label(job.reportBrand, left, 28, (modern ? 322 : 385) - left, minimal ? 14 : 17, modern ? .white : ink, bold: true)
+                    var left: CGFloat = 36
+                    if let logo {
+                        draw(logo, in: CGRect(x: 36, y: 20, width: 40, height: 34))
+                        left = 84
                     }
-                    label((draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber, 386, 21, modern ? 180 : 190, 10, modern ? .white : blue, bold: true, right: true)
-                    label(job.date.formatted(date: .long, time: .omitted), 386, 38, modern ? 180 : 190, 10, modern ? .white : muted, right: true)
-                    if !minimal { line(66, accent: true) }
+                    label(job.reportBrand, left, 26, 318 - left, 16, foreground, bold: true)
+                    let identity = (draft ? "DRAFT" : "REPORT") + "   /   " + job.reportNumber
+                    let date = job.date.formatted(date: .long, time: .omitted)
                     let header = design?.header.trimmed ?? ""
-                    if !header.isEmpty { label(header, 36, 72, 540, 12, blue, bold: true) }
-                    label(job.asset, 36, header.isEmpty ? 78 : 87, 540, header.isEmpty ? 27 : 23, ink, bold: true)
-                    label(job.customer.isEmpty ? job.templateTitle : job.customer, 36, 118, 315, 12, ink)
-                    label(job.itemSummary, 354, 118, 222, 11, muted, bold: true, right: true)
-                    line(146, accent: design != nil)
-                    line(744, accent: modern)
-                    if let design {
-                        label(design.footer, 36, 754, 450, 10, muted)
+                    if hero {
+                        label(identity, 331, 28, 245, 10, foreground, bold: true, right: true)
+                        if !header.isEmpty { label(header, 36, 65, 300, 11, foreground) }
+                        label(job.reportPurpose.uppercased(), 36, 88, 310, 11, dark ? .white : blue, bold: true)
+                        let title = job.reportTitle as NSString
+                        let size: CGFloat = title.size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 36)]).width > 302 ? 24 : 36
+                        let style = NSMutableParagraphStyle()
+                        style.lineBreakMode = .byTruncatingTail
+                        title.draw(with: CGRect(x: 35, y: 111, width: 308, height: 62),
+                                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                   attributes: [.font: UIFont.boldSystemFont(ofSize: size), .foregroundColor: foreground,
+                                                .paragraphStyle: style], context: nil)
+                        label(date, 36, 180, 302, 14, foreground)
+                        if !job.customer.isEmpty { label(job.customer, 36, 204, 305, 12, foreground) }
+                        label(job.itemSummary, 36, 234, 315, 11, foreground, bold: true)
+                        y = 292
                     } else {
-                        label("Prepared with CRED", 36, 754, 145, 10, muted, bold: true)
-                        label(job.reportBrand, 190, 754, 310, 10, muted, right: true)
+                        label(job.reportTitle, 318, 20, 258, 12, ink, bold: true, right: true)
+                        label(date + "   /   " + identity, 297, 39, 279, 9, muted, right: true)
+                        if !header.isEmpty { label(header, 36, 56, 540, 10, blue) }
+                        let edge: CGFloat = header.isEmpty ? 66 : 74
+                        line(edge, accent: design?.theme != .minimal)
+                        y = edge + 12
+                        if !indexed && number == 1 {
+                            label(job.reportPurpose, 36, y, 305, 13, blue, bold: true)
+                            label(job.itemSummary, 322, y, 254, 10, muted, right: true)
+                            y += 23
+                            if !job.customer.isEmpty { paragraph(job.customer) }
+                            if job.profile == nil { y = max(y, 150) }
+                        }
+                    }
+                    line(744)
+                    label(design?.footer ?? "Prepared with CRED", 36, 755, indexed ? 258 : 440, 10, muted)
+                    if indexed && number > 1 {
+                        label("Back to summary", 302, 755, 140, 10, blue, bold: true)
+                        if !measuring {
+                            context.setDestinationWithName("overview", for: linkRect(CGRect(x: 295, y: 745, width: 135, height: 34)))
+                        }
                     }
                     if design?.pageNumbers != false {
-                        label("\(number) of \(count)", 505, 754, 71, 10, muted, right: true)
+                        label("\(number) of \(count)", 486, 755, 90, 10, muted, right: true)
                     }
-                    y = 155
                 }
                 func paragraph(_ text: String, bold: Bool = false, continued: String? = nil) {
                     guard !text.isEmpty else { return }
@@ -198,8 +286,10 @@ enum Report {
                     ceil((text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                         options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil).height)
                 }
-                if height(job.asset, width: 540, font: .boldSystemFont(ofSize: 27)) > 35 { paragraph(job.asset, bold: true) }
-                if height(job.customer, width: 315, font: .systemFont(ofSize: 12)) > 17 { paragraph(job.customer) }
+                if height(job.reportTitle, width: indexed ? 308 : 258, font: .boldSystemFont(ofSize: indexed ? 24 : 12)) > (indexed ? 60 : 16) {
+                    paragraph(job.reportTitle, bold: true)
+                }
+                if indexed && height(job.customer, width: 305, font: .systemFont(ofSize: 12)) > 16 { paragraph(job.customer) }
                 func photo(_ id: UUID, item: Finding, in rect: CGRect) {
                     guard !measuring else { return }
                     autoreleasepool {
@@ -221,131 +311,243 @@ enum Report {
                     }
                     y += h + 14
                 }
-                if let asset = job.profile {
-                    let full = !asset.compact && (job.findings.count >= 4 || asset.labels.count >= 3 ||
-                        job.findings.reduce(0, { $0 + $1.photoIDs.count }) > 5)
-                    if let id = asset.cover { assetImage(id, height: full ? 310 : 164) }
-                    if full || !asset.populated.isEmpty || asset.cover != nil {
-                        paragraph("ASSET  /  " + asset.kind, bold: true)
-                        if !job.inspector.isEmpty { paragraph("Inspector   " + job.inspector) }
-                        for key in asset.populated { paragraph(key + "   ·   " + (asset.fields[key] ?? "")) }
+                let asset = job.profile
+                if !indexed, let id = asset?.cover { assetImage(id, height: 128) }
+                if indexed {
+                    label("Inspection summary", 36, y, 370, 22, ink, bold: true)
+                    label("Select a finding for details", 383, y + 8, 193, 10, muted, right: true)
+                    y += 40
+                }
+                if let asset {
+                    for key in asset.populated {
+                        let value = asset.fields[key] ?? ""
+                        if indexed && ((key == "Address" && value.trimmed == job.reportTitle) ||
+                                       (key == "Purpose" && value.trimmed == job.reportPurpose) ||
+                                       (key == "Customer" && value.trimmed == job.customer)) { continue }
+                        paragraph(key + "   ·   " + value)
                     }
-                    let reviewed = !asset.summary.isEmpty && asset.summarySource == job.summaryEvidence
-                    if full || reviewed {
-                        if full || y > 625 { begin() }
-                        paragraph("Inspection summary", bold: true)
-                        let counts = Severity.allCases.compactMap { rating -> String? in
-                            let count = job.findings.filter { $0.severity == rating }.count
-                            return count == 0 ? nil : "\(rating.rawValue.capitalized)   \(count)"
+                    if !asset.summary.isEmpty && asset.summarySource == job.summaryEvidence {
+                        if !indexed { paragraph("Inspection summary", bold: true) }
+                        paragraph(asset.summary)
+                    }
+                }
+                if indexed {
+                    if y + 170 > 726 { begin() }
+                    let unrated = job.findings.filter { $0.severity == nil }.count
+                    if unrated > 0 {
+                        paragraph(unrated == 1 ? "One finding has no priority rating." :
+                            "\(unrated) findings have no priority rating.")
+                    }
+                    let levels: [Severity?] = [.critical, .high, .medium, .low, nil]
+                    let groups = levels.filter { level in job.findings.contains { $0.severity == level } }
+                    let span = 540 / CGFloat(max(1, groups.count))
+                    for (offset, level) in groups.enumerated() {
+                        let total = job.findings.filter { $0.severity == level }.count
+                        let x = 36 + CGFloat(offset) * span
+                        let color = priorityColor(level)
+                        color.setFill()
+                        context.fill(CGRect(x: x, y: y, width: span - 4, height: 4))
+                        label("\(total)  " + (level?.rawValue.capitalized ?? "Unrated"), x, y + 12, span - 3, 11, color, bold: true)
+                    }
+                    y += 53
+                    let located = job.findings.contains { !$0.reportArea.isEmpty }
+                    func columns() {
+                        label("NO.", 36, y, 32, 9, muted)
+                        label("FINDING", 72, y, 200, 9, muted)
+                        if located { label("LOCATION", 302, y, 106, 9, muted) }
+                        label("PRIORITY", 425, y, 72, 9, muted)
+                        if design?.pageNumbers != false { label("PAGE", 512, y, 40, 9, muted) }
+                        y += 22
+                    }
+                    columns()
+                    for (i, item) in job.findings.enumerated() {
+                        let title = item.reportHeading(i + 1)
+                        let width: CGFloat = located ? 216 : 337
+                        let font = UIFont.boldSystemFont(ofSize: 11.5)
+                        let h = max(42, min(60, height(title, width: width, font: font) + 18))
+                        if y + h > 729 {
+                            begin()
+                            paragraph("Inspection summary (continued)", bold: true)
+                            columns()
                         }
-                        paragraph(counts.joined(separator: "      •      "))
-                        let areas = Set(job.findings.flatMap { item in
-                            item.note.components(separatedBy: "\n").filter { $0.hasPrefix("Area: ") }.map { String($0.dropFirst(6)) }
-                        })
-                        if !areas.isEmpty { paragraph("Areas   " + areas.sorted().joined(separator: ", ")) }
-                        if reviewed { paragraph(asset.summary) }
-                        else if full {
-                            for item in job.findings {
-                                paragraph("•  " + item.displayTitle + "   /   " + (item.severity?.rawValue ?? "unrated"))
+                        line(y)
+                        let mid = y + h / 2
+                        label(String(format: "%02d", i + 1), 36, mid - 7, 32, 11, blue, bold: true)
+                        let th = min(h - 12, height(title, width: width, font: font) + 3)
+                        (title as NSString).draw(with: CGRect(x: 72, y: mid - th/2, width: width, height: th),
+                            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                            attributes: [.font: font, .foregroundColor: ink], context: nil)
+                        if located { label(item.reportArea.isEmpty ? "—" : item.reportArea, 302, mid - 7, 111, 11, ink) }
+                        badge(item.severity, x: 425, y: mid - 10)
+                        if !measuring {
+                            if let target = destinations[i], design?.pageNumbers != false {
+                                label(String(target), 519, mid - 7, 30, 11, ink)
                             }
+                            context.setDestinationWithName("finding-\(i)", for: linkRect(CGRect(x: 36, y: y, width: 540, height: h)))
                         }
-                        if full { begin() }
+                        label("›", 557, mid - 13, 18, 18, blue, bold: true)
+                        y += h
                     }
+                    line(y)
+                    if y < 698 && !job.inspector.isEmpty { label("Inspector   ·   " + job.inspector, 36, y + 13, 540, 11, muted) }
+                    begin()
+                }
+                func video(_ clip: VideoClip, ordinal: String, offset: Int, total: Int, stamp: String, text: String = "") {
+                    if y + 201 > 733 {
+                        begin()
+                        label(ordinal + "   /   Video evidence", 36, y, 540, 12, ink, bold: true)
+                        y += 25
+                    }
+                    if !measuring {
+                        let frame = CGRect(x: 36, y: y, width: 256, height: 144)
+                        ink.setFill()
+                        context.fill(frame)
+                        if let poster = UIImage(contentsOfFile: archive.poster(clip.id).path) {
+                            draw(poster, in: frame)
+                        } else { missing = true }
+                        blue.setFill()
+                        context.fill(CGRect(x: 36, y: y + 144, width: 256, height: 31))
+                        label(draft ? "Video preview" : "▶   Watch inspection video", 49, y + 152, 235, 12, .white, bold: true)
+                        label("VIDEO \(offset + 1) OF \(total)    /    " + stamp, 36, y + 181, 260, 9, muted)
+                        if !text.isEmpty {
+                            label("OBSERVATION", 314, y + 4, 262, 10, blue, bold: true)
+                            (text as NSString).draw(with: CGRect(x: 314, y: y + 24, width: 262, height: 68),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
+                        }
+                        if !draft {
+                            let qr = CIFilter(name: "CIQRCodeGenerator")
+                            qr?.setValue(Data(clip.playback.absoluteString.utf8), forKey: "inputMessage")
+                            let rect = CGRect(x: 317, y: y + (text.isEmpty ? 45 : 99), width: 82, height: 82)
+                            if let code = qr?.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6)),
+                               let bitmap = CIContext().createCGImage(code, from: code.extent) {
+                                context.cgContext.saveGState()
+                                context.cgContext.interpolationQuality = .none
+                                UIImage(cgImage: bitmap).draw(in: rect)
+                                context.cgContext.restoreGState()
+                            } else { missing = true }
+                            label("Scan to watch", 414, rect.midY - 15, 160, 12, ink, bold: true)
+                            label("or tap the video.", 414, rect.midY + 3, 160, 11, muted)
+                            context.setURL(clip.playback, for: linkRect(CGRect(x: 36, y: y, width: 256, height: 175)))
+                            context.setURL(clip.playback, for: linkRect(rect))
+                        }
+                    }
+                    y += 203
                 }
                 let nameHeight = height(job.inspector, width: 319, font: .boldSystemFont(ofSize: 14))
                 for (index, item) in job.findings.enumerated() {
                     let reserve = job.signature != nil && index == job.findings.count - 1
                         ? ReportLayout.approvalHeight(nameHeight: nameHeight) : 0
-                    let title = item.step != nil || item.isForm == true || item.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                        ? item.displayTitle : "Finding \(index + 1)"
-                    let heading = title + (item.severity.map { "   ·   " + $0.rawValue.capitalized } ?? "")
                     let stamp = [design?.timestamps == false ? nil : item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
                         .compactMap { $0 }.joined(separator: "   /   ")
                     let ordinal = String(format: "%02d", index + 1)
-                    let noteWidth: CGFloat = item.photoIDs.count == 1 ? 330 : 540
-                    let noteHeight = height(item.note, width: noteWidth, font: .systemFont(ofSize: 12))
-                    var layout = ReportLayout.layout(for: item, titleHeight: height(heading, width: 290,
-                        font: .boldSystemFont(ofSize: 16)), noteHeight: noteHeight)
-                    if let design, layout == .collage || design.fullWidth { layout = .flowing }
-                    let block = layout.height(noteHeight: noteHeight)
-                    if layout != .flowing {
-                        if ReportLayout.breakBeforeItem(y: y, height: block, approval: reserve) { begin() }
-                        let single = layout == .single
-                        let x: CGFloat = single ? 243 : 36
-                        let top = y + (single ? 20 : 11)
-                        label(ordinal, x, top, 29, 15, blue, bold: true)
-                        label(heading, x + 32, top, 300, 16, ink, bold: true)
-                        if single {
-                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 8, width: 195, height: 142))
-                            label(stamp, x, top + 25, 330, 10, muted)
-                        } else {
-                            label(stamp, 374, top + 4, 202, 10, muted, right: true)
-                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 41, width: 350, height: 235))
-                            photo(item.photoIDs[1], item: item, in: CGRect(x: 395, y: y + 41, width: 181, height: 113))
-                            photo(item.photoIDs[2], item: item, in: CGRect(x: 395, y: y + 163, width: 181, height: 113))
-                        }
-                        let rect = CGRect(x: x, y: y + (single ? 69 : 284), width: noteWidth, height: noteHeight + 4)
-                        (item.note as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    if !indexed && item.photoIDs.isEmpty && item.clips.isEmpty && item.name?.trimmed.isEmpty != false && item.step == nil && item.reportSections.action.isEmpty {
+                        if y + 78 > 730 { begin() }
+                        label(ordinal + "   /   " + stamp, 36, y + 7, 460, 10, blue, bold: true)
+                        badge(item.severity, x: 508, y: y + 4)
+                        y += 30
+                        paragraph(item.note, continued: ordinal + " (continued)")
+                        if y < 738 { line(y) }
+                        continue
+                    }
+                    let keepNumber = !indexed && item.step == nil && item.isForm != true &&
+                        item.name?.trimmed.isEmpty != false && item.photoIDs.count == 1
+                    let title = keepNumber ? "Finding \(index + 1)" : item.reportHeading(index + 1)
+                    let sections = item.reportSections
+                    let observation = sections.observation
+                    let actionHeight: CGFloat = sections.action.isEmpty ? 0 :
+                        height(sections.action, width: 540, font: .systemFont(ofSize: 13)) + 41
+                    let noteWidth: CGFloat = 317
+                    let noteHeight = height(observation, width: noteWidth, font: .systemFont(ofSize: 12))
+                    let one = item.photoIDs.count == 1 && item.isForm != true
+                    let side = one && (design == nil || design?.fullWidth == false)
+                    let compact = !indexed && side && noteHeight <= 72 && item.clips.isEmpty &&
+                        height(ordinal + "   " + title, width: 255, font: .boldSystemFont(ofSize: 15)) <= 20
+                    let besideVideo = item.photoIDs.isEmpty && !item.clips.isEmpty && !observation.isEmpty &&
+                        height(observation, width: 262, font: .systemFont(ofSize: 12)) <= 63
+                    let rows: [PhotoRow]
+                    if indexed && design == nil && item.photoIDs.count == 3 && item.isForm != true {
+                        rows = [PhotoRow(ids: item.photoIDs, height: 229)]
+                    } else { rows = design?.rows(item) ?? item.reportRows }
+                    let besidePhoto = !compact && side && noteHeight <= 198
+                    let titleHeight = height(title, width: 447, font: .boldSystemFont(ofSize: 20))
+                    let head = 54 + min(56, titleHeight)
+                    let note = observation.isEmpty || besideVideo ? 0 : height(observation, width: 540, font: .systemFont(ofSize: 13)) + 16
+                    let photos = rows.reduce(CGFloat.zero) { $0 + (item.isForm == true ? 490 : CGFloat($1.height)) + 12 }
+                    let videoHeight = CGFloat(item.clips.count) * 203
+                    let content = besidePhoto ? CGFloat(245) : photos + note
+                    let block: CGFloat = (compact ? 158 : head + content + videoHeight) + actionHeight
+                    let first: CGFloat = besidePhoto ? 245 : (item.isForm == true ? 490 : CGFloat(rows.first?.height ?? 0))
+                    let start = head + max(first, first == 0 && !item.clips.isEmpty ? 203 : 38)
+                    let required = block <= 640 ? block : start
+                    let approval = block + reserve <= 640 ? reserve : 0
+                    if (item.isForm == true && y > 120) || (y > 90 && y + required + approval > 730) { begin() }
+                    if measuring { destinations[index] = number }
+                    else if indexed {
+                        context.addDestination(withName: "finding-\(index)", at: CGPoint(x: 0, y: 792 - max(0, y - 15)))
+                    }
+                    if compact {
+                        photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 8, width: 189, height: 142))
+                        label(ordinal + "   " + title, 243, y + 17, 255, 15, ink, bold: true)
+                        badge(item.severity, x: 508, y: y + 16)
+                        label(stamp, 243, y + 44, 325, 10, muted)
+                        (observation as NSString).draw(with: CGRect(x: 243, y: y + 65, width: noteWidth, height: noteHeight + 6),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading],
                             attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
-                        y += block
+                        y += 158
                     } else {
-                        let rows = design?.rows(item) ?? item.reportRows
-                        if item.isForm == true && y > 155 { begin() }
-                        let headingHeight = height(ordinal + "   " + heading, width: 540, font: .boldSystemFont(ofSize: 16))
-                        let stampHeight = height(stamp, width: 540, font: .systemFont(ofSize: 13))
-                        let header = 8 + headingHeight + 12 + stampHeight + 12
-                        let photos = rows.reduce(CGFloat.zero) { $0 + (item.isForm == true ? 490 : CGFloat($1.height)) + 12 }
-                        let note = item.note.isEmpty ? 0 : height(item.note, width: 540, font: .systemFont(ofSize: 13)) + 12
-                        let total = header + photos + note
-                        let minimum = header + CGFloat(rows.first?.height ?? 0)
-                        if ReportLayout.breakBeforeItem(y: y, height: total <= 579 ? total : minimum,
-                                                        approval: total <= 579 ? reserve : 0) { begin() }
-                        y += 8
-                        paragraph(ordinal + "   " + heading, bold: true)
-                        paragraph(stamp)
-                        for row in rows {
-                            let h = item.isForm == true ? CGFloat(490) : CGFloat(row.height)
-                            let width = 552 / CGFloat(row.ids.count) - 12
-                            if y + h > 734 {
-                                begin()
-                                label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
-                                y += 24
-                            }
-                            for (column, id) in row.ids.enumerated() {
-                                let x = 36 + CGFloat(column) * (width + 12)
-                                photo(id, item: item, in: CGRect(x: x, y: y, width: width, height: h))
-                            }
-                            y += h + 12
+                        let area = item.reportArea.isEmpty ? "FINDING" : item.reportArea.uppercased()
+                        label(ordinal + "   /   " + area, 36, y + 10, 226, 10, blue, bold: true)
+                        label(stamp, 264, y + 10, 230, 10, muted, right: true)
+                        badge(item.severity, x: 508, y: y + 6)
+                        y += 30
+                        if titleHeight > 56 {
+                            paragraph(title, bold: true)
+                        } else {
+                            (title as NSString).draw(with: CGRect(x: 36, y: y, width: 447, height: titleHeight + 5),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                attributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: ink], context: nil)
+                            y += titleHeight + 16
                         }
-                        paragraph(item.note, continued: ordinal + "   " + title + " (continued)")
+                        if besidePhoto && y + 245 <= 734 {
+                            photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y, width: 195, height: 230))
+                            label("OBSERVATION", 250, y + 4, 320, 10, blue, bold: true)
+                            let body = observation.isEmpty ? "See attached photo." : observation
+                            (body as NSString).draw(with: CGRect(x: 250, y: y + 25, width: noteWidth, height: 205),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
+                            y += 245
+                        } else {
+                            for row in rows {
+                                let h = item.isForm == true ? CGFloat(490) : CGFloat(row.height)
+                                let width = 552 / CGFloat(row.ids.count) - 12
+                                if y + h > 734 {
+                                    begin()
+                                    label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
+                                    y += 24
+                                }
+                                for (column, id) in row.ids.enumerated() {
+                                    let x = 36 + CGFloat(column) * (width + 12)
+                                    photo(id, item: item, in: CGRect(x: x, y: y, width: width, height: h))
+                                }
+                                y += h + 12
+                            }
+                            if !besideVideo { paragraph(observation, continued: ordinal + "   " + title + " (continued)") }
+                        }
                     }
                     for (offset, clip) in item.clips.enumerated() {
-                        if y + 138 > 730 {
+                        video(clip, ordinal: ordinal, offset: offset, total: item.clips.count, stamp: stamp,
+                              text: offset == 0 && besideVideo ? observation : "")
+                    }
+                    if !sections.action.isEmpty {
+                        if y + min(actionHeight, 640) > 733 {
                             begin()
-                            paragraph(ordinal + "   " + String(title.prefix(65)) + " (continued)", bold: true)
+                            label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
+                            y += 24
                         }
-                        if !measuring {
-                            let frame = CGRect(x: 36, y: y + 8, width: 194, height: 110)
-                            if let poster = UIImage(contentsOfFile: archive.poster(clip.id).path) {
-                                draw(poster, in: frame)
-                            } else { missing = true }
-                            label("VIDEO  \(offset + 1) OF \(item.clips.count)", 248, y + 25, 200, 10, muted, bold: true)
-                            label(draft ? "Video preview" : "Play video", 248, y + 47, 200, 17, blue, bold: true)
-                            if !draft {
-                                label("Tap or scan after report sync", 248, y + 75, 210, 11, muted)
-                                let qr = CIFilter(name: "CIQRCodeGenerator")
-                                qr?.setValue(Data(clip.playback.absoluteString.utf8), forKey: "inputMessage")
-                                if let code = qr?.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6)),
-                                   let bitmap = CIContext().createCGImage(code, from: code.extent) {
-                                    context.cgContext.saveGState()
-                                    context.cgContext.interpolationQuality = .none
-                                    UIImage(cgImage: bitmap).draw(in: CGRect(x: 466, y: y + 14, width: 100, height: 100))
-                                    context.cgContext.restoreGState()
-                                } else { missing = true }
-                                context.setURL(clip.playback, for: CGRect(x: 36, y: y + 4, width: 540, height: 120))
-                            }
-                        }
-                        y += 134
+                        label("SUGGESTED NEXT STEP", 36, y, 540, 10, blue, bold: true)
+                        y += 20
+                        paragraph(sections.action, continued: ordinal + "   " + title + " (continued)")
                     }
                     if y < 738 { line(y) }
                 }
@@ -362,7 +564,7 @@ enum Report {
                     let signatureLeft = design?.signatureLeft == true
                     let textX: CGFloat = signatureLeft ? 251 : 36
                     label("INSPECTOR APPROVAL", textX, y + 16, 320, 10, blue, bold: true)
-                    draw(signatureInk(image), in: CGRect(x: signatureLeft ? 36 : 370, y: y + 10, width: 200, height: 64))
+                    draw(inkOnPaper(image), in: CGRect(x: signatureLeft ? 36 : 370, y: y + 10, width: 200, height: 64))
                     if nameHeight <= 36 {
                         (job.inspector as NSString).draw(in: CGRect(x: textX, y: y + 34, width: 319, height: nameHeight + 3),
                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: ink])

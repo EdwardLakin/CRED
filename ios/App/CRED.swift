@@ -830,6 +830,9 @@ struct Editor: View {
         }.disabled(loading)
     }
 
+    @State private var addingStep = false
+    @State private var nextStepText = ""
+
     private var noteEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Item note").font(.headline)
@@ -845,6 +848,22 @@ struct Editor: View {
                 }.accessibilityLabel(voice.recording ? "Stop dictation" : "Dictate note")
                     .disabled(!voice.recording && !voice.partial.isEmpty)
             }.frame(minHeight: 48).outlined()
+            if !item.note.trimmed.isEmpty && !item.note.localizedCaseInsensitiveContains("Suggested next step:") {
+                Button {
+                    nextStepText = ""
+                    addingStep = true
+                } label: {
+                    Label("Add suggested next step", systemImage: "plus.circle").font(.subheadline)
+                }.foregroundStyle(Color.credBlue).disabled(voice.recording || !voice.partial.isEmpty)
+                    .alert("Suggested next step", isPresented: $addingStep) {
+                        TextField("Recommended action", text: $nextStepText)
+                        Button("Add") { item.note += "\nSuggested next step: " + nextStepText.trimmed }
+                            .disabled(nextStepText.trimmed.isEmpty)
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This will appear in your item note and in the report.")
+                    }
+            }
             if !voice.status.isEmpty { Text(voice.status).font(.caption) }
             if !voice.partial.isEmpty {
                 Text(voice.partial)
