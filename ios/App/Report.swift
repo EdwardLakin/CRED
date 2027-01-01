@@ -438,6 +438,9 @@ enum Report {
                 for (index, item) in job.findings.enumerated() {
                     let reserve = job.signature != nil && index == job.findings.count - 1
                         ? ReportLayout.approvalHeight(nameHeight: nameHeight) : 0
+                    let stamp = [design?.timestamps == false ? nil : item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
+                        .compactMap { $0 }.joined(separator: "   /   ")
+                    let ordinal = String(format: "%02d", index + 1)
                     if !indexed && item.photoIDs.isEmpty && item.clips.isEmpty && item.name?.trimmed.isEmpty != false && item.step == nil && item.reportSections.action.isEmpty {
                         if y + 78 > 730 { begin() }
                         label(ordinal + "   /   " + stamp, 36, y + 7, 460, 10, blue, bold: true)
@@ -450,9 +453,6 @@ enum Report {
                     let keepNumber = !indexed && item.step == nil && item.isForm != true &&
                         item.name?.trimmed.isEmpty != false && item.photoIDs.count == 1
                     let title = keepNumber ? "Finding \(index + 1)" : item.reportHeading(index + 1)
-                    let stamp = [design?.timestamps == false ? nil : item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
-                        .compactMap { $0 }.joined(separator: "   /   ")
-                    let ordinal = String(format: "%02d", index + 1)
                     let sections = item.reportSections
                     let observation = sections.observation
                     let actionHeight: CGFloat = sections.action.isEmpty ? 0 :
