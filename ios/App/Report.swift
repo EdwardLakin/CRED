@@ -64,34 +64,9 @@ enum Report {
     }
 
 
-    // PDF annotations use the bottom-left origin, unlike the UIKit drawing code.
-    private struct Target {
-        let page: Int
-        let top: CGFloat
-    }
-
-    private struct Link {
-        let page: Int
-        let frame: CGRect
-        let target: Int?
-        let url: URL?
-
-        func attach(to pdf: PDFDocument, destinations: [Int: Target]) throws {
-            guard let source = pdf.page(at: page) else { throw Failure.invalid }
-            let bounds = CGRect(x: frame.minX, y: source.bounds(for: .mediaBox).height - frame.maxY,
-                                width: frame.width, height: frame.height)
-            let link = PDFAnnotation(bounds: bounds, forType: .link, withProperties: nil)
-            let border = PDFBorder()
-            border.lineWidth = 0
-            link.border = border
-            if let url {
-                link.action = PDFActionURL(url: url)
-            } else if let target, let destination = destinations[target], let page = pdf.page(at: destination.page) {
-                let point = CGPoint(x: 0, y: page.bounds(for: .mediaBox).height - destination.top)
-                link.action = PDFActionGoTo(destination: PDFDestination(page: page, at: point))
-            } else { throw Failure.invalid }
-            source.addAnnotation(link)
-        }
+    // PDF link geometry uses the bottom-left page origin, unlike the UIKit drawing code.
+    private static func linkRect(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: 792 - rect.maxY, width: rect.width, height: rect.height)
     }
 
     private static func geometry(_ context: CGContext, tint: UIColor) {
@@ -163,8 +138,7 @@ enum Report {
         let logo = job.business?.logo.flatMap { UIImage(data: $0) }
         if job.business?.logo != nil && logo == nil { throw Failure.missing }
         let indexed = job.includesIndex
-        var destinations = [-1: Target(page: 0, top: 0)]
-        var links = [Link]()
+        var destinations: [Int: Int] = [:]
         var renderedPages = 0
         // Measure pagination without decoding evidence, then draw the numbered pages.
         var count = 0
@@ -207,6 +181,9 @@ enum Report {
                     context.beginPage()
                     number += 1
                     if measuring { count = number } else { renderedPages = number }
+                    if !measuring && number == 1 && indexed {
+                        context.addDestination(withName: "overview", at: CGPoint(x: 0, y: 792))
+                    }
                     let hero = indexed && number == 1
                     let modern = design == nil || design?.theme == .modern
                     let dark = modern && hero
@@ -268,7 +245,9 @@ enum Report {
                     label(design?.footer ?? "Prepared with CRED", 36, 755, indexed ? 258 : 440, 10, muted)
                     if indexed && number > 1 {
                         label("Back to summary", 302, 755, 140, 10, blue, bold: true)
-                        if !measuring { links.append(Link(page: number - 1, frame: CGRect(x: 295, y: 745, width: 135, height: 34), target: -1, url: nil)) }
+                        if !measuring {
+                            context.setDestinationWithName("overview", for: linkRect(CGRect(x: 295, y: 745, width: 135, height: 34)))
+                        }
                     }
                     if design?.pageNumbers != false {
                         label("\(number) of \(count)", 486, 755, 90, 10, muted, right: true)
@@ -333,7 +312,7 @@ enum Report {
                     y += h + 14
                 }
                 let asset = job.profile
-                if !indexed, let id = asset?.cover { assetImage(id, height: 164) }
+                if !indexed, let id = asset?.cover { assetImage(id, height: 128) }
                 if indexed {
                     label("Inspection summary", 36, y, 370, 22, ink, bold: true)
                     label("Select a finding for details", 383, y + 8, 193, 10, muted, right: true)
@@ -402,9 +381,9 @@ enum Report {
                         badge(item.severity, x: 425, y: mid - 10)
                         if !measuring {
                             if let target = destinations[i], design?.pageNumbers != false {
-                                label(String(target.page + 1), 519, mid - 7, 30, 11, ink)
+                                label(String(target), 519, mid - 7, 30, 11, ink)
                             }
-                            links.append(Link(page: number - 1, frame: CGRect(x: 36, y: y, width: 540, height: h), target: i, url: nil))
+                            context.setDestinationWithName("finding-\(i)", for: linkRect(CGRect(x: 36, y: y, width: 540, height: h)))
                         }
                         label("›", 557, mid - 13, 18, 18, blue, bold: true)
                         y += h
@@ -449,9 +428,8 @@ enum Report {
                             } else { missing = true }
                             label("Scan to watch", 414, rect.midY - 15, 160, 12, ink, bold: true)
                             label("or tap the video.", 414, rect.midY + 3, 160, 11, muted)
-                            links.append(Link(page: number - 1, frame: CGRect(x: 36, y: y, width: 256, height: 175),
-                                              target: nil, url: clip.playback))
-                            links.append(Link(page: number - 1, frame: rect, target: nil, url: clip.playback))
+                            context.setURL(clip.playback, for: linkRect(CGRect(x: 36, y: y, width: 256, height: 175)))
+                            context.setURL(clip.playback, for: linkRect(rect))
                         }
                     }
                     y += 203
@@ -460,6 +438,15 @@ enum Report {
                 for (index, item) in job.findings.enumerated() {
                     let reserve = job.signature != nil && index == job.findings.count - 1
                         ? ReportLayout.approvalHeight(nameHeight: nameHeight) : 0
+                    if !indexed && item.photoIDs.isEmpty && item.clips.isEmpty && item.name?.trimmed.isEmpty != false && item.step == nil && item.reportSections.action.isEmpty {
+                        if y + 78 > 730 { begin() }
+                        label(ordinal + "   /   " + stamp, 36, y + 7, 460, 10, blue, bold: true)
+                        badge(item.severity, x: 508, y: y + 4)
+                        y += 30
+                        paragraph(item.note, continued: ordinal + " (continued)")
+                        if y < 738 { line(y) }
+                        continue
+                    }
                     let keepNumber = !indexed && item.step == nil && item.isForm != true &&
                         item.name?.trimmed.isEmpty != false && item.photoIDs.count == 1
                     let title = keepNumber ? "Finding \(index + 1)" : item.reportHeading(index + 1)
@@ -495,7 +482,10 @@ enum Report {
                     let required = block <= 640 ? block : start
                     let approval = block + reserve <= 640 ? reserve : 0
                     if (item.isForm == true && y > 120) || (y > 90 && y + required + approval > 730) { begin() }
-                    if measuring { destinations[index] = Target(page: number - 1, top: max(0, y - 15)) }
+                    if measuring { destinations[index] = number }
+                    else if indexed {
+                        context.addDestination(withName: "finding-\(index)", at: CGPoint(x: 0, y: 792 - max(0, y - 15)))
+                    }
                     if compact {
                         photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y + 8, width: 189, height: 142))
                         label(ordinal + "   " + title, 243, y + 17, 255, 15, ink, bold: true)
@@ -593,12 +583,6 @@ enum Report {
         let data = pass(measuring: false)
         guard !missing else { throw Failure.missing }
         guard count > 0, renderedPages == count, PDFDocument(data: data)?.pageCount == count else { throw Failure.invalid }
-        guard !links.isEmpty else { return data }
-        guard let document = PDFDocument(data: data) else { throw Failure.invalid }
-        for link in links { try link.attach(to: document, destinations: destinations) }
-        guard let linked = document.dataRepresentation(), PDFDocument(data: linked)?.pageCount == count else {
-            throw Failure.invalid
-        }
-        return linked
+        return data
     }
 }

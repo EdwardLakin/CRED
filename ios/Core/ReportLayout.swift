@@ -103,9 +103,18 @@ extension Finding {
         let lines = reportSections.observation.split(separator: "\n").dropFirst(reportArea.isEmpty ? 0 : 1)
         if let first = lines.first, !String(first).trimmed.isEmpty {
             let sentence = String(first).components(separatedBy: ". ")[0].trimmed
-            if sentence.count <= 72 { return sentence }
-            let words = sentence.prefix(68).split(separator: " ").dropLast().joined(separator: " ")
-            if !words.isEmpty { return words + "…" }
+            // Avoid copying a spoken sentence into both the index and the detail header.
+            let subject = sentence.replacingOccurrences(of: #"(?i)^(?:there['’]s |there is |there are |i see |i found |i noticed )(?:a |an )?"#,
+                with: "", options: .regularExpression)
+            let boundary = subject.range(of: #"(?i)\s+(?:beside|approximately|during|when|near|after|because)\s+"#,
+                                         options: .regularExpression)
+            let short = boundary.map { String(subject[..<$0.lowerBound]) } ?? subject
+            if !short.isEmpty {
+                let title = short.prefix(1).uppercased() + String(short.dropFirst())
+                if title.count <= 68 { return title }
+                let words = title.prefix(68).split(separator: " ").dropLast().joined(separator: " ")
+                if !words.isEmpty { return words + "…" }
+            }
         }
         if !reportArea.isEmpty { return reportArea }
         if !clips.isEmpty { return "Video observation \(number)" }
