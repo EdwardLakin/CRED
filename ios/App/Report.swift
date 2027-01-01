@@ -353,7 +353,12 @@ enum Report {
                     }
                 }
                 if indexed {
-                    if y + 130 > 726 { begin() }
+                    if y + 170 > 726 { begin() }
+                    let unrated = job.findings.filter { $0.severity == nil }.count
+                    if unrated > 0 {
+                        paragraph(unrated == 1 ? "One finding has no priority rating." :
+                            "\(unrated) findings have no priority rating.")
+                    }
                     let levels: [Severity?] = [.critical, .high, .medium, .low, nil]
                     let groups = levels.filter { level in job.findings.contains { $0.severity == level } }
                     let span = 540 / CGFloat(max(1, groups.count))
@@ -455,18 +460,24 @@ enum Report {
                 for (index, item) in job.findings.enumerated() {
                     let reserve = job.signature != nil && index == job.findings.count - 1
                         ? ReportLayout.approvalHeight(nameHeight: nameHeight) : 0
-                    let title = indexed ? item.reportHeading(index + 1) :
-                        (item.step != nil || item.isForm == true || item.name?.trimmed.isEmpty == false ? item.displayTitle : "Finding \(index + 1)")
+                    let keepNumber = !indexed && item.step == nil && item.isForm != true &&
+                        item.name?.trimmed.isEmpty != false && item.photoIDs.count == 1
+                    let title = keepNumber ? "Finding \(index + 1)" : item.reportHeading(index + 1)
                     let stamp = [design?.timestamps == false ? nil : item.recordedAt?.formatted(date: .omitted, time: .shortened), item.countLabel]
                         .compactMap { $0 }.joined(separator: "   /   ")
                     let ordinal = String(format: "%02d", index + 1)
+                    let sections = item.reportSections
+                    let observation = sections.observation
+                    let actionHeight: CGFloat = sections.action.isEmpty ? 0 :
+                        height(sections.action, width: 540, font: .systemFont(ofSize: 13)) + 41
                     let noteWidth: CGFloat = 317
-                    let noteHeight = height(item.note, width: noteWidth, font: .systemFont(ofSize: 12))
+                    let noteHeight = height(observation, width: noteWidth, font: .systemFont(ofSize: 12))
                     let one = item.photoIDs.count == 1 && item.isForm != true
                     let side = one && (design == nil || design?.fullWidth == false)
-                    let compact = !indexed && side && noteHeight <= 72 && title.count < 31 && item.clips.isEmpty
-                    let besideVideo = item.photoIDs.isEmpty && !item.clips.isEmpty && !item.note.isEmpty &&
-                        height(item.note, width: 262, font: .systemFont(ofSize: 12)) <= 63
+                    let compact = !indexed && side && noteHeight <= 72 && item.clips.isEmpty &&
+                        height(ordinal + "   " + title, width: 255, font: .boldSystemFont(ofSize: 15)) <= 20
+                    let besideVideo = item.photoIDs.isEmpty && !item.clips.isEmpty && !observation.isEmpty &&
+                        height(observation, width: 262, font: .systemFont(ofSize: 12)) <= 63
                     let rows: [PhotoRow]
                     if indexed && design == nil && item.photoIDs.count == 3 && item.isForm != true {
                         rows = [PhotoRow(ids: item.photoIDs, height: 229)]
@@ -474,11 +485,11 @@ enum Report {
                     let besidePhoto = !compact && side && noteHeight <= 198
                     let titleHeight = height(title, width: 447, font: .boldSystemFont(ofSize: 20))
                     let head = 54 + min(56, titleHeight)
-                    let note = item.note.isEmpty || besideVideo ? 0 : height(item.note, width: 540, font: .systemFont(ofSize: 13)) + 16
+                    let note = observation.isEmpty || besideVideo ? 0 : height(observation, width: 540, font: .systemFont(ofSize: 13)) + 16
                     let photos = rows.reduce(CGFloat.zero) { $0 + (item.isForm == true ? 490 : CGFloat($1.height)) + 12 }
                     let videoHeight = CGFloat(item.clips.count) * 203
                     let content = besidePhoto ? CGFloat(245) : photos + note
-                    let block: CGFloat = compact ? 158 : head + content + videoHeight
+                    let block: CGFloat = (compact ? 158 : head + content + videoHeight) + actionHeight
                     let first: CGFloat = besidePhoto ? 245 : (item.isForm == true ? 490 : CGFloat(rows.first?.height ?? 0))
                     let start = head + max(first, first == 0 && !item.clips.isEmpty ? 203 : 38)
                     let required = block <= 640 ? block : start
@@ -490,10 +501,10 @@ enum Report {
                         label(ordinal + "   " + title, 243, y + 17, 255, 15, ink, bold: true)
                         badge(item.severity, x: 508, y: y + 16)
                         label(stamp, 243, y + 44, 325, 10, muted)
-                        (item.note as NSString).draw(with: CGRect(x: 243, y: y + 65, width: noteWidth, height: noteHeight + 6),
+                        (observation as NSString).draw(with: CGRect(x: 243, y: y + 65, width: noteWidth, height: noteHeight + 6),
                             options: [.usesLineFragmentOrigin, .usesFontLeading],
                             attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
-                        y += block
+                        y += 158
                     } else {
                         let area = item.reportArea.isEmpty ? "FINDING" : item.reportArea.uppercased()
                         label(ordinal + "   /   " + area, 36, y + 10, 226, 10, blue, bold: true)
@@ -511,7 +522,7 @@ enum Report {
                         if besidePhoto && y + 245 <= 734 {
                             photo(item.photoIDs[0], item: item, in: CGRect(x: 36, y: y, width: 195, height: 230))
                             label("OBSERVATION", 250, y + 4, 320, 10, blue, bold: true)
-                            let body = item.note.isEmpty ? "See attached photo." : item.note
+                            let body = observation.isEmpty ? "See attached photo." : observation
                             (body as NSString).draw(with: CGRect(x: 250, y: y + 25, width: noteWidth, height: 205),
                                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                                 attributes: [.font: UIFont.systemFont(ofSize: 12), .foregroundColor: ink], context: nil)
@@ -531,12 +542,22 @@ enum Report {
                                 }
                                 y += h + 12
                             }
-                            if !besideVideo { paragraph(item.note, continued: ordinal + "   " + title + " (continued)") }
+                            if !besideVideo { paragraph(observation, continued: ordinal + "   " + title + " (continued)") }
                         }
                     }
                     for (offset, clip) in item.clips.enumerated() {
                         video(clip, ordinal: ordinal, offset: offset, total: item.clips.count, stamp: stamp,
-                              text: offset == 0 && besideVideo ? item.note : "")
+                              text: offset == 0 && besideVideo ? observation : "")
+                    }
+                    if !sections.action.isEmpty {
+                        if y + min(actionHeight, 640) > 733 {
+                            begin()
+                            label(ordinal + "   " + title + " (continued)", 36, y, 540, 12, ink, bold: true)
+                            y += 24
+                        }
+                        label("SUGGESTED NEXT STEP", 36, y, 540, 10, blue, bold: true)
+                        y += 20
+                        paragraph(sections.action, continued: ordinal + "   " + title + " (continued)")
                     }
                     if y < 738 { line(y) }
                 }

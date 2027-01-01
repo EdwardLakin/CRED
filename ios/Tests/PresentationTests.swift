@@ -59,3 +59,21 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(Finding(step: .plate).displayTitle, "Capacity Plate")
     }
 }
+
+extension PresentationTests {
+    func testReportPresentationPreservesNotesAndSyncTitle() {
+        var job = Inspection(asset: "House inspection on 123 Park Road inspection", customer: "", inspector: "Inspector")
+        job.profile = AssetProfile(kind: "house", fields: ["Address": "123 Park Road", "Purpose": "Warranty inspection"])
+        XCTAssertTrue(job.exportFilename.hasPrefix("123 Park Road"))
+        XCTAssertEqual(job.reportPurpose, "Warranty inspection")
+        XCTAssertTrue(job.asset.hasPrefix("House inspection on"))
+        let note = "Area: Entry\nLoose trim\nSuggested next step: Ask the builder to inspect."
+        let item = Finding(note: note)
+        XCTAssertEqual(item.reportHeading(1), "Loose trim")
+        XCTAssertEqual(item.reportArea, "Entry")
+        XCTAssertEqual(item.reportSections.observation, "Area: Entry\nLoose trim")
+        XCTAssertEqual(item.reportSections.action, "Ask the builder to inspect.")
+        XCTAssertEqual(item.note, note)
+        XCTAssertTrue(Finding(note: "Loose trim").reportSections.action.isEmpty)
+    }
+}

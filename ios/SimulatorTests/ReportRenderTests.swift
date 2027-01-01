@@ -166,7 +166,7 @@ extension ReportRenderTests {
         let data = try XCTUnwrap(fixture(CGSize(width: 300, height: 400)).jpegData(compressionQuality: 0.86))
         let clip = VideoClip()
         try data.write(to: archive.poster(clip.id))
-        job.save(Finding(note: "Area: Kitchen\nDrawer is warped.", severity: .low, videos: [clip], name: "Warped drawer"))
+        job.save(Finding(note: "Area: Kitchen\nDrawer is warped.\nSuggested next step: Check the guides.", severity: .low, videos: [clip], name: "Warped drawer"))
         for n in 1...4 {
             let ids = (0..<(n == 4 ? 3 : 1)).map { _ in UUID() }
             for id in ids { try data.write(to: archive.photo(id)) }
@@ -182,6 +182,7 @@ extension ReportRenderTests {
         let targets = first.annotations.compactMap { ($0.action as? PDFActionGoTo)?.destination.page ?? $0.destination?.page }
         XCTAssertEqual(targets.map { pdf.index(for: $0) }.sorted(), [1,1,2,2,3])
         let detail = try XCTUnwrap(pdf.page(at: 1))
+        XCTAssertTrue(detail.string?.contains("Check the guides.") == true)
         let button = try XCTUnwrap(pdf.findString("Watch inspection video", withOptions: []).first)
         XCTAssertTrue(detail.annotations.contains {
             (($0.action as? PDFActionURL)?.url == clip.playback || $0.url == clip.playback) &&

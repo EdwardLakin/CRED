@@ -83,6 +83,16 @@ extension Inspection {
 }
 
 extension Finding {
+    // Only separate an explicit, nonempty instruction on its own line.
+    // The stored note and its cloud representation never change during rendering.
+    var reportSections: (observation: String, action: String) {
+        let marker = "\nSuggested next step: "
+        guard let range = note.range(of: marker, options: [.caseInsensitive, .backwards]) else { return (note, "") }
+        let next = String(note[range.upperBound...]).trimmed
+        guard !next.isEmpty, !next.contains("\n") else { return (note, "") }
+        return (String(note[..<range.lowerBound]), next)
+    }
+
     var reportArea: String {
         guard let line = note.split(separator: "\n").first, line.hasPrefix("Area: ") else { return "" }
         return String(line.dropFirst(6)).trimmed
@@ -90,7 +100,7 @@ extension Finding {
 
     func reportHeading(_ number: Int) -> String {
         if step != nil || name?.trimmed.isEmpty == false || isForm == true { return displayTitle }
-        let lines = note.split(separator: "\n").dropFirst(reportArea.isEmpty ? 0 : 1)
+        let lines = reportSections.observation.split(separator: "\n").dropFirst(reportArea.isEmpty ? 0 : 1)
         if let first = lines.first, !String(first).trimmed.isEmpty {
             let sentence = String(first).components(separatedBy: ". ")[0].trimmed
             if sentence.count <= 72 { return sentence }

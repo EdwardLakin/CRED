@@ -33,9 +33,10 @@ enum DesignSample {
         let archive = Archive(directory: root)
         do {
             var job = Inspection(asset: "Vehicle inspection", customer: "2022 Ford F-150", inspector: "Sample inspector")
+            job.profile = AssetProfile(kind: "vehicle", fields: ["Purpose": "Vehicle inspection"])
             job.business = business.name.trimmed.isEmpty && business.logo == nil ? Business(name: "NORTHLINE") : business
             job.design = design
-            var item = Finding(note: "Scratches on the left rear bumper.", severity: .medium, name: "Rear bumper")
+            var item = Finding(note: "Scratches on the left rear bumper.\nSuggested next step: Request a refinishing estimate.", severity: .medium, name: "Rear bumper")
             for photo in photos {
                 let id = UUID()
                 try photo.jpegData(compressionQuality: 0.9)?.write(to: archive.photo(id))
