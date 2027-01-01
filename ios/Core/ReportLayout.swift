@@ -42,7 +42,7 @@ enum ReportLayout: Equatable {
 extension Inspection {
     var exportFilename: String {
         let separators = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
-        let cleaned = asset.components(separatedBy: separators).joined(separator: " ")
+        let cleaned = reportTitle.components(separatedBy: separators).joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         var title = ""
@@ -58,4 +58,48 @@ extension Inspection {
 
     var reportNumber: String { String(id.uuidString.prefix(8)) }
     var reportBrand: String { business?.title ?? "CRED" }
+}
+
+extension Inspection {
+    // Keep the stored sync title intact. The structured address takes priority on paper.
+    var reportTitle: String {
+        guard let profile, profile.property, let address = profile.fields["Address"]?.trimmed,
+              !address.isEmpty else { return asset }
+        return address
+    }
+
+    var reportPurpose: String {
+        if let purpose = profile?.fields["Purpose"]?.trimmed, !purpose.isEmpty { return purpose }
+        guard let profile else { return templateTitle }
+        let type = profile.kind.trimmed
+        if type.count > 36 { return profile.property ? "Property inspection" : templateTitle }
+        return type.lowercased().contains("inspection") ? type : type + " inspection"
+    }
+
+    var includesIndex: Bool {
+        if let profile { return !profile.compact }
+        return findings.count >= 4
+    }
+}
+
+extension Finding {
+    var reportArea: String {
+        guard let line = note.split(separator: "\n").first, line.hasPrefix("Area: ") else { return "" }
+        return String(line.dropFirst(6)).trimmed
+    }
+
+    func reportHeading(_ number: Int) -> String {
+        if step != nil || name?.trimmed.isEmpty == false || isForm == true { return displayTitle }
+        let lines = note.split(separator: "\n").dropFirst(reportArea.isEmpty ? 0 : 1)
+        if let first = lines.first, !String(first).trimmed.isEmpty {
+            let sentence = String(first).components(separatedBy: ". ")[0].trimmed
+            if sentence.count <= 72 { return sentence }
+            let words = sentence.prefix(68).split(separator: " ").dropLast().joined(separator: " ")
+            if !words.isEmpty { return words + "…" }
+        }
+        if !reportArea.isEmpty { return reportArea }
+        if !clips.isEmpty { return "Video observation \(number)" }
+        if !photoIDs.isEmpty { return "Photo observation \(number)" }
+        return "Finding \(number)"
+    }
 }

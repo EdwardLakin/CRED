@@ -13,7 +13,7 @@ struct ReportHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(stage.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text(job.asset).font(.title2.weight(.medium))
+            Text(job.reportTitle).font(.title2.weight(.medium))
             if stage == .review { Text(job.itemSummary).font(.subheadline) }
             if stage == .export {
                 Label("Approved", systemImage: "checkmark.circle.fill").font(.headline)

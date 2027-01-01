@@ -156,3 +156,36 @@ extension ReportRenderTests {
         XCTAssertThrowsError(try Report.render(job, draft: true, archive: archive))
     }
 }
+
+extension ReportRenderTests {
+    func testIndexedPropertyNavigationAndMedia() throws {
+        try archive.write([])
+        var job = Inspection(asset: "House inspection on 11 Sample Street inspection — 11 Sample Street",
+                             customer: "Owner", inspector: "Pat")
+        job.profile = AssetProfile(kind: "house", fields: ["Address": "11 Sample Street", "Purpose": "New home inspection"])
+        let data = try XCTUnwrap(fixture(CGSize(width: 300, height: 400)).jpegData(compressionQuality: 0.86))
+        let clip = VideoClip()
+        try data.write(to: archive.poster(clip.id))
+        job.save(Finding(note: "Area: Kitchen\nDrawer is warped.", severity: .low, videos: [clip], name: "Warped drawer"))
+        for n in 1...4 {
+            let ids = (0..<(n == 4 ? 3 : 1)).map { _ in UUID() }
+            for id in ids { try data.write(to: archive.photo(id)) }
+            job.save(Finding(note: "Observation \(n)", severity: n == 3 ? nil : .medium, photoIDs: ids, name: "Issue \(n)"))
+        }
+        let signed = try XCTUnwrap(job.approvedCopy(inspector: "Pat", ink: data, confirmed: true))
+        let pdf = try XCTUnwrap(PDFDocument(data: Report.render(signed, draft: false, archive: archive)))
+        XCTAssertEqual(pdf.pageCount, 4)
+        let first = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertTrue(first.string?.contains("Inspection summary") == true)
+        XCTAssertTrue(first.string?.contains("Unrated") == true)
+        XCTAssertFalse(pdf.string?.contains("inspection on 11") == true)
+        let targets = first.annotations.compactMap { ($0.action as? PDFActionGoTo)?.destination.page ?? $0.destination?.page }
+        XCTAssertEqual(targets.map { pdf.index(for: $0) }.sorted(), [1,1,2,2,3])
+        let detail = try XCTUnwrap(pdf.page(at: 1))
+        let button = try XCTUnwrap(pdf.findString("Watch inspection video", withOptions: []).first)
+        XCTAssertTrue(detail.annotations.contains {
+            (($0.action as? PDFActionURL)?.url == clip.playback || $0.url == clip.playback) &&
+                $0.bounds.intersects(button.bounds(for: detail))
+        })
+    }
+}
