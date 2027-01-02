@@ -8,7 +8,7 @@ struct VideoClip: Codable, Identifiable, Equatable {
     static func accepts(_ duration: Double) -> Bool { duration > 0 && duration <= limit }
 
     var playback: URL {
-        URL(string: "https://cred.profixiq.com/api/watch#\(id.uuidString.lowercased())/\(key.uuidString.lowercased())")!
+        URL(string: "\(CredSite.origin.absoluteString)/api/watch#\(id.uuidString.lowercased())/\(key.uuidString.lowercased())")!
     }
 }
 
