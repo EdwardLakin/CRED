@@ -95,6 +95,7 @@ private struct ReportAction {
 
 struct Dashboard: View {
     @State private var pendingAction: ReportAction?
+    @State private var archiveTarget: SessionChoice?
     @State private var working = false
     let account: LinkedWorkspace?
     let connect: (LinkedWorkspace?) throws -> Void
@@ -154,7 +155,7 @@ struct Dashboard: View {
 
     private var canStartByVoice: Bool {
         ready && account != nil && preferences.voice && !sync.blocked && path.isEmpty &&
-        !settings && !panel && !working && pendingAction == nil && opening == nil && preview == nil && openError.isEmpty
+        !settings && !panel && !working && pendingAction == nil && archiveTarget == nil && opening == nil && preview == nil && openError.isEmpty
     }
 
     private func startByVoice(_ title: String) throws -> UUID {
@@ -286,6 +287,14 @@ struct Dashboard: View {
                     }
                 }
                 .reportPreview($preview)
+                .confirmationDialog("Archive inspection?", isPresented: Binding(
+                    get: { archiveTarget != nil }, set: { if !$0 { archiveTarget = nil } }
+                ), titleVisibility: .visible, presenting: archiveTarget) { row in
+                    Button("Archive") { move(row, device: false, restoring: false) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("This moves the inspection to Archived on all synced devices. Shared video links pause until you restore it.")
+                }
                 .settingsError($openError)
                 .navigationDestination(for: DashboardRoute.self) { route in
                     switch route {
@@ -315,7 +324,7 @@ struct Dashboard: View {
                     if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                     var delay = 15
                     while !Task.isCancelled {
-                        if sync.running || working || opening != nil || pendingAction != nil {
+                        if sync.running || working || opening != nil || pendingAction != nil || archiveTarget != nil {
                             try? await Task.sleep(for: .seconds(1))
                             continue
                         }
@@ -554,7 +563,10 @@ struct Dashboard: View {
             if filter == .archived {
                 Button("Restore", systemImage: "arrow.uturn.backward") { move(row, device: device, restoring: true) }
             } else if !localOnly {
-                Button("Archive", systemImage: "archivebox") { move(row, device: device, restoring: false) }
+                Button("Archive", systemImage: "archivebox") {
+                    if workspace { archiveTarget = row }
+                    else { move(row, device: device, restoring: false) }
+                }
             }
             if approved && filter != .archived {
                 Button("Edit report", systemImage: "pencil") {
@@ -584,8 +596,17 @@ struct Dashboard: View {
     }
 
     private var hiddenIDs: Set<UUID> {
-        let superseded = Set(sync.reports.map(\.id)).intersection(jobs.filter { !$0.isApproved && !$0.needsSync }.map(\.id))
-        return Set(sync.archived.map(\.id)).union(superseded)
+        let finalized = Set(sync.reports.map(\.id))
+        var hidden = Set(sync.archived.map(\.id))
+        // A web PDF replaces only a clean draft. Keep the recovery route on read failure.
+        for job in jobs where finalized.contains(job.id) && !job.isApproved && !job.needsSync {
+            do {
+                guard try archive.pendingDraft(for: job) == nil,
+                      try archive.voiceJournal(job.id) == nil else { continue }
+                hidden.insert(job.id)
+            } catch { continue }
+        }
+        return hidden
     }
 
     private func remoteRows(_ tab: InspectionTab) -> [SessionChoice] {
