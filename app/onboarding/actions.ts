@@ -76,7 +76,7 @@ export async function completeOnboarding(formData: FormData) {
   const hasUser = Boolean(user)
 
   const { data: organizationId, error: workspaceError } = personal
-    ? await createAdminClient().rpc('start_personal_preview', { p_owner: user.id, p_name: fullName })
+    ? await createAdminClient().rpc('start_personal_account', { p_owner: user.id, p_name: fullName })
     : await supabase.rpc(
     'create_onboarding_workspace',
     {

@@ -8,7 +8,7 @@ export function OfflineBanner() {
   const { online, syncing, pendingCaptures, lastError, syncNow } = useOffline();
 
   const path = usePathname();
-  if (path === "/business" || path === "/forgot-password" || path === "/reset-password" || path === "/sign-in") return null;
+  if (path === "/" || path === "/business" || path === "/forgot-password" || path === "/reset-password" || path === "/sign-in") return null;
 
   if (online && !syncing && pendingCaptures === 0 && !lastError) {
     return null;

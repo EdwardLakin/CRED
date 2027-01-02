@@ -190,7 +190,7 @@ export async function createBillingPortalSession(input: { customerId: string; re
   })
 }
 
-export function verifyStripeWebhookPayload(payload: string, signatureHeader: string | null) {
+export function verifyStripeWebhookPayload(payload: string, signatureHeader: string | null, secret = getStripeWebhookSecret()) {
   if (!signatureHeader) {
     throw new Error('Missing Stripe-Signature header')
   }
@@ -209,7 +209,7 @@ export function verifyStripeWebhookPayload(payload: string, signatureHeader: str
   }
 
   const signedPayload = `${timestamp}.${payload}`
-  const expectedSignature = createHmac('sha256', getStripeWebhookSecret()).update(signedPayload).digest('hex')
+  const expectedSignature = createHmac('sha256', secret).update(signedPayload).digest('hex')
   const expected = Buffer.from(expectedSignature, 'hex')
 
   const hasMatch = signatures.some((signature) => {
