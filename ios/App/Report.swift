@@ -242,15 +242,31 @@ enum Report {
                         }
                     }
                     line(744)
-                    label(design?.footer ?? "Prepared with CRED", 36, 755, indexed ? 258 : 440, 10, muted)
+                    let last = !measuring && number == count
+                    let footerY: CGFloat = last ? 748 : 755
+                    let footer = design?.footer ?? "Prepared with CRED"
+                    if !last || footer != "Prepared with CRED" {
+                        label(footer, 36, footerY, indexed ? 258 : 440, 10, muted)
+                    }
                     if indexed && number > 1 {
-                        label("Back to summary", 302, 755, 140, 10, blue, bold: true)
+                        label("Back to summary", 302, footerY, 140, 10, blue, bold: true)
                         if !measuring {
-                            context.setDestinationWithName("overview", for: linkRect(CGRect(x: 295, y: 745, width: 135, height: 34)))
+                            context.setDestinationWithName("overview", for: linkRect(CGRect(x: 295, y: 745, width: 135, height: last ? 18 : 34)))
                         }
                     }
                     if design?.pageNumbers != false {
-                        label("\(number) of \(count)", 486, 755, 90, 10, muted, right: true)
+                        label("\(number) of \(count)", 486, footerY, 90, 10, muted, right: true)
+                    }
+                    if last {
+                        label("Created with CRED", 36, 768, 100, 9, ink, bold: true)
+                        label("Voice-powered inspections and professional reporting.", 137, 768, 211, 8, muted)
+                        func link(_ title: String, _ path: String, x: CGFloat, width: CGFloat) {
+                            label(title, x, 768, width, 9, blue, bold: true)
+                            let rect = CGRect(x: x - 3, y: 764, width: width + 6, height: 21)
+                            context.setURL(URL(string: "https://cred.profixiq.com/" + path)!, for: linkRect(rect))
+                        }
+                        link("Create your own inspection", "sign-up", x: 354, width: 125)
+                        link("CRED for Business", "business", x: 489, width: 87)
                     }
                 }
                 func paragraph(_ text: String, bold: Bool = false, continued: String? = nil) {

@@ -175,6 +175,14 @@ extension ReportRenderTests {
         let signed = try XCTUnwrap(job.approvedCopy(inspector: "Pat", ink: data, confirmed: true))
         let pdf = try XCTUnwrap(PDFDocument(data: Report.render(signed, draft: false, archive: archive)))
         XCTAssertEqual(pdf.pageCount, 4)
+        let last = try XCTUnwrap(pdf.page(at: pdf.pageCount - 1))
+        for (title, path) in [("Create your own inspection", "sign-up"), ("CRED for Business", "business")] {
+            let text = try XCTUnwrap(pdf.findString(title, withOptions: []).first)
+            XCTAssertTrue(last.annotations.contains {
+                ($0.url ?? ($0.action as? PDFActionURL)?.url)?.absoluteString == "https://cred.profixiq.com/" + path &&
+                    $0.bounds.intersects(text.bounds(for: last))
+            })
+        }
         let first = try XCTUnwrap(pdf.page(at: 0))
         XCTAssertTrue(first.string?.contains("Inspection summary") == true)
         XCTAssertTrue(first.string?.contains("Unrated") == true)
