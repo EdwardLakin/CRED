@@ -24,7 +24,7 @@ export default async function SignUpPage({ searchParams }: SignUpPageProps) {
         <div className="stack">
           <div>
             <h1>Create your CRED account</h1>
-            <p className="muted">Start by creating a secure email and password login.</p>
+            <p className="muted">Your first three completed reports are free. No credit card required.</p>
           </div>
           {error ? <p className="error">{error}</p> : null}
           <form action={signUp} className="form-stack">

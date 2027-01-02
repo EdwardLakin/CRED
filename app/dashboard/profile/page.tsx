@@ -34,7 +34,7 @@ export default async function MyProfile({searchParams}:{searchParams:Promise<{sa
       <h1>My profile</h1><p className="muted">These details are used for web reports. Your sign-in email and access level stay the same.</p></div></div>
     {profile.personal && <section className="card stack" aria-label="Subscription">
       {!allowance ? <p role="alert">Report usage is temporarily unavailable.</p> :
-        allowance.plan === 'pro' ? <h2>CRED Pro</h2> : <>
+        allowance.plan === 'pro' ? <><h2>CRED Pro</h2><Link href="/dashboard/upgrade">Manage subscription</Link></> : <>
           <h2>CRED Free</h2>
           <p>{allowance.freeReportsUsed} of {allowance.freeReportLimit} free reports completed</p>
           <progress aria-label="Free reports used" value={allowance.freeReportsUsed} max={allowance.freeReportLimit} />

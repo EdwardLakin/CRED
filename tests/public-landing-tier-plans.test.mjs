@@ -7,7 +7,7 @@ const publicPlans = readFileSync('src/features/billing/public-plans.ts', 'utf8')
 const gates = readFileSync('src/features/billing/feature-gates.ts', 'utf8')
 const seats = readFileSync('src/features/billing/seat-entitlements.ts', 'utf8')
 const pricingButton = readFileSync('src/features/billing/components/PricingCheckoutButton.tsx', 'utf8')
-const readme = readFileSync('public/marketing/cred/README.md', 'utf8')
+
 
 test('public landing uses new plan names and included seats from centralized entitlements', () => {
   assert.match(publicPlans, /individual: 'essentials'/)
@@ -22,13 +22,13 @@ test('public landing uses new plan names and included seats from centralized ent
   assert.match(publicPlans, /getIncludedSeats\(billingKey\)/)
 })
 
-test('landing page does not recreate plan feature mappings inline', () => {
-  assert.match(page, /PUBLIC_CRED_PLANS/)
-  assert.match(page, /PUBLIC_FEATURE_COMPARISON/)
-  assert.doesNotMatch(page, /const plans:/)
-  assert.doesNotMatch(page, /name: 'Individual'/)
-  assert.doesNotMatch(page, /name: 'Team'/)
-  assert.doesNotMatch(page, /name: 'Shop'/)
+test('public pricing shows individual plans and keeps team plans off the homepage', () => {
+  assert.match(page, /CRED Free/)
+  assert.match(page, /CRED Pro/)
+  assert.match(page, /19\.99/)
+  assert.match(page, /199\.99/)
+  assert.match(page, /three free reports/i)
+  assert.doesNotMatch(page, /PUBLIC_CRED_PLANS|CRED Investigation|CRED Essentials|seat pack/i)
 })
 
 test('feature comparison derives booleans from centralized gates', () => {
@@ -41,28 +41,13 @@ test('feature comparison derives booleans from centralized gates', () => {
   assert.match(publicPlans, /label: 'AI actions \/ month'/)
 })
 
-test('checkout buttons retain valid legacy plan keys and no unsupported seat-pack checkout is rendered', () => {
-  assert.match(pricingButton, /router\.push\(`\/sign-up\?plan=\$\{plan\}`\)/)
-  assert.match(page, /dashboard\?checkout=individual/)
-  assert.match(page, /sign-up\?plan=individual/)
-  assert.match(page, /plan=\{plan\.billingKey\}/)
-  assert.match(page, /User-pack pricing coming with account billing/)
-})
-
-test('Essentials remains primary and mobile comparison plus screenshot fallbacks are present', () => {
-  assert.match(page, /Start with Essentials/)
-  assert.match(page, /Capture → Review → Approve → Export/)
-  assert.match(page, /mobile-comparison-cards/)
-  assert.match(page, /publicAssetExists/)
-  assert.match(page, /screenshot-placeholder/)
-  assert.match(readme, /evidence-library\.png/)
-  assert.match(readme, /review-queue\.png/)
-  assert.match(readme, /relationship-explorer\.png/)
-})
-
-test('landing page renders authenticated and unauthenticated CTA paths', () => {
-  assert.match(page, /isAuthenticated \? '\/dashboard\?checkout=individual' : '\/sign-up\?plan=individual'/)
-  assert.match(page, /PricingCheckoutButton plan=\{plan\.billingKey\} isAuthenticated=\{isAuthenticated\}/)
+test('free signup, team contact, sign in and dashboard have separate destinations', () => {
+  assert.match(page, /user \? '\/dashboard' : '\/sign-up'/)
+  assert.match(page, /href="\/business"/)
+  assert.match(page, /'\/sign-in'/)
+  assert.match(page, /'\/dashboard\/upgrade'/)
+  assert.doesNotMatch(page, /checkout=|sign-up\?plan=/)
+  assert.match(pricingButton, /router\.push/)
 })
 
 test('public plan and landing copy use the plain item vocabulary', () => {

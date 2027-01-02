@@ -64,6 +64,14 @@ test('Postgres ledger enforces three distinct finalizations atomically, preserve
       create table profiles(user_id uuid unique,organization_id uuid,full_name text,role text);
       create table company_profiles(organization_id uuid unique,company_name text);
     `)
+    await db.exec(readFileSync('supabase/migrations/20270102050100_cred_pro_web.sql','utf8'))
+    const enrolled = randomUUID()
+    await db.query('insert into auth.users values ($1)',[enrolled])
+    await db.exec('set role service_role')
+    await db.query("select start_personal_account($1,'Sam')",[enrolled])
+    await db.exec('reset role')
+    assert.equal((await db.query('select preview from individual_report_accounts where owner_user_id=$1',[enrolled])).rows[0].preview,false)
+    await db.query('delete from auth.users where id=$1',[enrolled])
     const previewUser = randomUUID()
     await db.query('insert into auth.users values ($1)', [previewUser])
     const enroll = () => db.query("select start_personal_preview($1,'Alex') as id", [previewUser])
