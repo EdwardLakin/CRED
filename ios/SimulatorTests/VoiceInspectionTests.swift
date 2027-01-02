@@ -223,3 +223,32 @@ final class VoiceInspectionTests: XCTestCase {
         }
     }
 }
+
+extension VoiceInspectionTests {
+    func testWakeAudioAllowsSystemAlertsThroughReplyAndRestoresPreviousSetting() throws {
+        let session = AVAudioSession.sharedInstance()
+        let prior = session.allowHapticsAndSystemSoundsDuringRecording
+        let category = session.category
+        let mode = session.mode
+        let options = session.categoryOptions
+        defer {
+            try? session.setCategory(category, mode: mode, options: options)
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(prior)
+        }
+        var audio = VoiceAudioSession()
+        try session.setCategory(.playAndRecord, mode: .default)
+        for initial in [false, true] {
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(initial)
+            for speaking in [false, true, false] {
+                try audio.configure(session, listening: true, speaking: speaking)
+                XCTAssertTrue(session.allowHapticsAndSystemSoundsDuringRecording)
+                XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+                XCTAssertEqual(session.categoryOptions.contains(.duckOthers), speaking)
+            }
+            audio.restore(session)
+            XCTAssertEqual(session.allowHapticsAndSystemSoundsDuringRecording, initial)
+            try audio.configure(session, listening: false)
+            XCTAssertEqual(session.allowHapticsAndSystemSoundsDuringRecording, initial)
+        }
+    }
+}

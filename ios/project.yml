@@ -52,6 +52,7 @@ targets:
       - App/ClipCodec.swift
       - App/EvidenceImage.swift
       - App/VoiceARenderer.swift
+      - App/VoiceAudioSession.swift
       - path: Generated/VoiceAModel
         type: folder
         buildPhase: resources
