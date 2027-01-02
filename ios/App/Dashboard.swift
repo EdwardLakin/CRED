@@ -95,6 +95,7 @@ private struct ReportAction {
 
 struct Dashboard: View {
     @State private var pendingAction: ReportAction?
+    @State private var archiveTarget: SessionChoice?
     @State private var working = false
     let account: LinkedWorkspace?
     let connect: (LinkedWorkspace?) throws -> Void
@@ -116,7 +117,7 @@ struct Dashboard: View {
     @State private var ready = false
     @State private var failure = ""
     @State private var query = ""
-    @State private var filter = InspectionFilter.drafts
+    @State private var filter = InspectionTab.all
     @State private var settings = false
     @State private var resumeAfterSettings = false
     @State private var preferences = Preferences()
@@ -131,6 +132,7 @@ struct Dashboard: View {
             for job in jobs { try? archive.flushVoiceJournal(job.id, jobs: &loaded) }
             jobs = loaded
             if account != nil && !sync.loadedIndex {
+                sync.archived = archive.archivedRows()
                 sync.reports = archive.savedReports()
                 sync.cached = Set(sync.reports.map(\.id))
             }
@@ -153,7 +155,7 @@ struct Dashboard: View {
 
     private var canStartByVoice: Bool {
         ready && account != nil && preferences.voice && !sync.blocked && path.isEmpty &&
-        !settings && !panel && !working && pendingAction == nil && opening == nil && preview == nil && openError.isEmpty
+        !settings && !panel && !working && pendingAction == nil && archiveTarget == nil && opening == nil && preview == nil && openError.isEmpty
     }
 
     private func startByVoice(_ title: String) throws -> UUID {
@@ -188,7 +190,7 @@ struct Dashboard: View {
             preferences.inspector = job.inspector
         }
         query = ""
-        filter = .drafts
+        filter = .all
         path = [.workspace(job.id)]
     }
 
@@ -285,6 +287,14 @@ struct Dashboard: View {
                     }
                 }
                 .reportPreview($preview)
+                .confirmationDialog("Archive inspection?", isPresented: Binding(
+                    get: { archiveTarget != nil }, set: { if !$0 { archiveTarget = nil } }
+                ), titleVisibility: .visible, presenting: archiveTarget) { row in
+                    Button("Archive") { move(row, device: false, restoring: false) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("This moves the inspection to Archived on all synced devices. Shared video links pause until you restore it.")
+                }
                 .settingsError($openError)
                 .navigationDestination(for: DashboardRoute.self) { route in
                     switch route {
@@ -314,7 +324,7 @@ struct Dashboard: View {
                     if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                     var delay = 15
                     while !Task.isCancelled {
-                        if sync.running || working || opening != nil || pendingAction != nil {
+                        if sync.running || working || opening != nil || pendingAction != nil || archiveTarget != nil {
                             try? await Task.sleep(for: .seconds(1))
                             continue
                         }
@@ -386,11 +396,18 @@ struct Dashboard: View {
                 }.accessibilityLabel("Clear search")
             }
         }.reportCard()
-        Picker("Inspection status", selection: $filter) {
-            ForEach(InspectionFilter.allCases, id: \.self) { option in
-                Text(option == .approved ? "Archive" : option == .drafts ? "Active" : "All").tag(option)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(InspectionTab.allCases, id: \.self) { tab in
+                    Button { filter = tab } label: {
+                        Text("\(tab.rawValue)  \(count(tab))").font(.subheadline.bold())
+                            .padding(.horizontal, 13).frame(minHeight: 44)
+                            .foregroundStyle(tab == filter ? Color.white : Color.primary)
+                            .background(tab == filter ? Color.credBlue : Color.credSurface, in: Capsule())
+                    }.accessibilityAddTraits(tab == filter ? .isSelected : [])
+                }
             }
-        }.pickerStyle(.segmented)
+        }
     }
 
     private func openWeb(_ row: SessionChoice, approved: Bool) {
@@ -441,7 +458,11 @@ struct Dashboard: View {
                     .font(.title2).foregroundStyle(Color.credBlue).frame(width: 44, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.headline)
-                    Text(row.signed == true ? "Signed · Download and open" : approved ? (sync.cached.contains(row.id) ? "Approved · Available offline" : "Approved · View PDF online") : "Draft · Download and open")
+                    if let stamp = row.modified {
+                        Text("Synced · Updated " + Date(timeIntervalSince1970: Double(stamp)/1000).formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption).foregroundStyle(Color.credMuted)
+                    }
+                    Text(row.signed == true ? "Completed · Signed PDF" : approved ? (sync.cached.contains(row.id) ? "Completed · Available offline" : "Completed · View PDF online") : "In Progress · Download and open")
                         .font(.subheadline).foregroundStyle(Color.credMuted)
                 }
                 Spacer()
@@ -470,7 +491,7 @@ struct Dashboard: View {
                     } else { throw SyncFailure.missing }
                     if action.device { try store.insert(draft, into: &localJobs) }
                     else { try store.insert(draft, into: &jobs) }
-                    filter = .drafts
+                    filter = .all
                     query = ""
                     path = [action.device ? .device(draft.id) : .workspace(draft.id)]
                 } else {
@@ -493,10 +514,61 @@ struct Dashboard: View {
         }
     }
 
+    private func move(_ row: SessionChoice, device: Bool, restoring: Bool) {
+        guard !working, !sync.running, path.isEmpty else { return }
+        working = true
+        Task { @MainActor in
+            defer { working = false }
+            do {
+                if let account, !device {
+                    let api = WorkspaceAPI(account)
+                    if !restoring, let job = jobs.first(where: { $0.id == row.id }) {
+                        guard !job.needsSync, !job.editingRevision, try archive.pendingDraft(for: job) == nil,
+                              try archive.voiceJournal(job.id) == nil else {
+                            openError = "Finish saving and syncing this inspection before archiving."
+                            return
+                        }
+                    }
+                    defer { sync.retry() }
+                    var target = row
+                    if !restoring && target.version == nil {
+                        guard let latest = try await api.list().first(where: { $0.id == row.id }) else {
+                            throw SyncFailure.conflict
+                        }
+                        target = latest
+                    }
+                    try await api.setArchived(!restoring, row: target)
+                    sync.archived.removeAll { $0.id == row.id }
+                    if !restoring {
+                        sync.archived.insert(target, at: 0)
+                        sync.reports.removeAll { $0.id == row.id }
+                        sync.choices.removeAll { $0.id == row.id }
+                    }
+                    try archive.cacheArchived(sync.archived)
+                } else {
+                    var copy = device ? localJobs : jobs
+                    guard let index = copy.firstIndex(where: { $0.id == row.id }) else { throw SyncFailure.missing }
+                    copy[index].locallyArchived = !restoring
+                    try (device ? deviceArchive : archive).write(copy)
+                    if device { localJobs = copy } else { jobs = copy }
+                }
+                if restoring { filter = .all }
+            } catch { openError = error.localizedDescription }
+        }
+    }
+
     private func actions(_ row: SessionChoice, approved: Bool, device: Bool = false, localOnly: Bool = false) -> some View {
         let workspace = account != nil && !device && !localOnly
         return Menu {
-            if approved {
+            if filter == .archived {
+                Button("Restore", systemImage: "arrow.uturn.backward") { move(row, device: device, restoring: true) }
+            } else if !localOnly {
+                Button("Archive", systemImage: "archivebox") {
+                    if workspace { archiveTarget = row }
+                    else { move(row, device: device, restoring: false) }
+                }
+            }
+            if approved && filter != .archived {
                 Button("Edit report", systemImage: "pencil") {
                     pendingAction = ReportAction(row: row, device: device, edit: true, workspace: workspace)
                 }
@@ -515,19 +587,41 @@ struct Dashboard: View {
         let state = device || account == nil ? nil : SaveState(job: job, connected: true, problem: sync.problems[job.id] != nil)
         return HStack(spacing: 2) {
             Button { path.append(device ? .device(job.id) : .workspace(job.id)) } label: {
-                InspectionCard(job: job, state: state).environment(\.inspectionArchive, device ? deviceArchive : archive)
+                InspectionCard(job: job, state: state ?? .local, modified: row?.modified).environment(\.inspectionArchive, device ? deviceArchive : archive)
             }
+            .disabled(filter == .archived)
             actions(row ?? SessionChoice(id: job.id, title: job.asset), approved: job.isApproved, device: device,
                     localOnly: job.editingRevision)
         }
     }
 
+    private var hiddenIDs: Set<UUID> {
+        let finalized = Set(sync.reports.map(\.id))
+        var hidden = Set(sync.archived.map(\.id))
+        // A web PDF replaces only a clean draft. Keep the recovery route on read failure.
+        for job in jobs where finalized.contains(job.id) && !job.isApproved && !job.needsSync {
+            do {
+                guard try archive.pendingDraft(for: job) == nil,
+                      try archive.voiceJournal(job.id) == nil else { continue }
+                hidden.insert(job.id)
+            } catch { continue }
+        }
+        return hidden
+    }
+
+    private func remoteRows(_ tab: InspectionTab) -> [SessionChoice] {
+        tab.remote(drafts: sync.choices, reports: sync.reports, archived: sync.archived, jobs: jobs, query: query)
+    }
+
+    private func count(_ tab: InspectionTab) -> Int {
+        tab.visible(jobs, hidden: hiddenIDs, query: query).count +
+        tab.visible(localJobs, hidden: [], query: query).count + remoteRows(tab).count
+    }
+
     private var recent: some View {
-        let matches = filter.results(in: jobs, query: query)
-        let local = filter.results(in: localJobs, query: query)
-        let remote = filter.webRows(drafts: sync.choices, approved: sync.reports,
-                                    saved: Set(jobs.map(\.id)),
-                                    savedApproved: Set(jobs.filter(\.isApproved).map(\.id)), query: query)
+        let matches = filter.visible(jobs, hidden: hiddenIDs, query: query)
+        let local = filter.visible(localJobs, hidden: [], query: query)
+        let remote = remoteRows(filter)
         return LazyVStack(alignment: .leading, spacing: 9) {
             Text(account?.name ?? "Recent").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if matches.isEmpty && remote.isEmpty {
@@ -544,10 +638,21 @@ struct Dashboard: View {
             }
             ForEach(matches) { job in savedCard(job) }
             ForEach(remote) { row in
+                if filter == .archived {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(row.title).font(.headline)
+                            Text("Archived · Synced").font(.caption).foregroundStyle(Color.credMuted)
+                        }
+                        Spacer()
+                        Button("Restore") { move(row, device: false, restoring: true) }.disabled(sync.running)
+                    }.reportCard()
+                } else {
                 let approved = sync.reports.contains { $0.id == row.id }
                 HStack(spacing: 2) {
                     webCard(row, approved: approved).disabled(sync.running && !(approved && sync.cached.contains(row.id)))
                     actions(row, approved: approved)
+                }
                 }
             }
             if !localError.isEmpty { Text(localError).foregroundStyle(.red) }
@@ -565,13 +670,11 @@ private struct InspectionCard: View {
     @Environment(\.inspectionArchive) private var archive
     let job: Inspection
     let state: SaveState?
+    let modified: Int64?
     private var date: String {
-        if Calendar.current.isDateInToday(job.date) { return "Today" }
-        if Calendar.current.isDateInYesterday(job.date) { return "Yesterday" }
-        if Calendar.current.isDate(job.date, equalTo: Date(), toGranularity: .year) {
-            return job.date.formatted(.dateTime.month().day())
-        }
-        return job.date.formatted(date: .abbreviated, time: .omitted)
+        let remote = modified.map { Date(timeIntervalSince1970: Double($0)/1000) }
+        let last = max(job.modifiedAt ?? job.date, remote ?? job.date)
+        return "Updated " + last.formatted(date: .abbreviated, time: .shortened)
     }
 
     var body: some View {
@@ -590,13 +693,13 @@ private struct InspectionCard: View {
                 Text(job.asset).font(.headline).lineLimit(2)
                 Text("\(date) · \(job.findings.count) \(job.findings.count == 1 ? "item" : "items")")
                     .font(.subheadline).foregroundStyle(Color.credMuted)
-                if let state, state.isVisibleOnDashboard(for: job) {
+                if let state {
                     SaveStateLabel(state: state).font(.caption)
                 }
                 let color = job.isApproved ? Color.credSuccess : Color.credBlue
                 HStack(spacing: 4) {
                     if job.isApproved { Image(systemName: "checkmark.circle.fill") }
-                    Text(job.isApproved ? "Approved" : "Draft")
+                    Text(job.isApproved ? "Completed" : "In Progress")
                 }.font(.footnote.bold()).foregroundStyle(color).padding(.horizontal, 9)
                     .padding(.vertical, 3).background(color.opacity(0.12), in: Capsule())
             }

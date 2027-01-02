@@ -96,6 +96,19 @@ final class WorkspaceAPI {
         return pdf
     }
 
+    func archivedSessions() async throws -> [SessionChoice] {
+        let response: [String:[SessionChoice]] = try await call(SyncRequest(op: "archived"))
+        guard let rows = response["sessions"] else { throw SyncFailure.temporary }
+        return rows
+    }
+
+    func setArchived(_ archived: Bool, row: SessionChoice) async throws {
+        guard let version = row.version else { throw SyncFailure.conflict }
+        let ack: [String:Bool] = try await call(SyncRequest(op: archived ? "archive" : "restore",
+                                                         session: row.id, version: version))
+        guard ack["archived"] == archived else { throw SyncFailure.conflict }
+    }
+
     func deleteReport(_ row: SessionChoice) async throws {
         let ack: [String:Bool] = try await call(SyncRequest(op: "delete", session: row.id, version: row.version))
         guard ack["deleted"] == true else { throw SyncFailure.conflict }
