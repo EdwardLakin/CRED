@@ -148,6 +148,7 @@ final class Voice: ObservableObject {
     private var inference: Task<Void, Never>?
     private var prompted = false
     private var activated = false
+    private var voiceAudio = VoiceAudioSession()
     private var ducked = false
     private var duckUnavailable = false
     private var tapped = false
@@ -217,8 +218,7 @@ final class Voice: ObservableObject {
             guard recognizer != nil else { stop("On-device English speech unavailable. Type your note."); return }
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+                try voiceAudio.configure(session, listening: handsFree || trial != nil)
                 try session.setActive(true)
                 activated = true
                 if let headset = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }),
@@ -272,8 +272,7 @@ final class Voice: ObservableObject {
     private func restoreMusic() -> Bool {
         guard ducked else { return true }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+            try voiceAudio.configure(.sharedInstance(), listening: handsFree)
             ducked = false
             return true
         } catch {
@@ -284,8 +283,7 @@ final class Voice: ObservableObject {
     private func lowerMusic() -> Bool {
         guard !duckUnavailable, !ducked else { return true }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers, .duckOthers])
+            try voiceAudio.configure(.sharedInstance(), listening: handsFree, speaking: true)
             ducked = true
         } catch { duckUnavailable = true; return true }
         if engine?.isRunning != true {
@@ -595,13 +593,13 @@ final class Voice: ObservableObject {
         recognizer = nil
         if activated {
             if ducked {
-                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                    options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers])
+                try? voiceAudio.configure(.sharedInstance(), listening: false)
             }
             ducked = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             activated = false
         }
+        voiceAudio.restore(.sharedInstance())
         if handsFree { partial = "" }
         candidate = ""
         conversation = CaptureConversation()
