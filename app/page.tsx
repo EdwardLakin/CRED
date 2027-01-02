@@ -178,7 +178,7 @@ export default async function HomePage() {
       <section className="landing-section final-cta-section"><div className="landing-card"><div className="section-kicker">Ready when you are</div><h2>Start with the simple documentation workflow.</h2><p>CRED Essentials gives your team Capture → Review → Approve → Export from day one. Professional and Investigation are ready when complex work needs more structure.</p><Link href={isAuthenticated ? '/dashboard?checkout=individual' : '/sign-up?plan=individual'} className="button button-primary">Start with Essentials</Link></div></section>
 
       </>}
-      <footer className="landing-footer"><div><strong>CRED by ProFixIQ</strong><p>Capture → Review → Approve → Export</p></div><div className="footer-links"><a href="#pricing">Pricing</a><Link href="/sign-up?plan=individual">Start with Essentials</Link></div></footer>
+      <footer className="landing-footer"><div><strong>CRED by ProFixIQ</strong><p>Capture → Review → Approve → Export</p></div><div className="footer-links"><Link href="/business">CRED for Business</Link><a href="#pricing">Pricing</a><Link href="/sign-up?plan=individual">Start with Essentials</Link></div></footer>
     </main>
   )
 }
