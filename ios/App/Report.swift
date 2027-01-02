@@ -258,15 +258,21 @@ enum Report {
                         label("\(number) of \(count)", 486, footerY, 90, 10, muted, right: true)
                     }
                     if last {
-                        label("Created with CRED", 36, 768, 100, 9, ink, bold: true)
-                        label("Voice-powered inspections and professional reporting.", 137, 768, 211, 8, muted)
+                        // Give each action its own column. Draw the complete string so a
+                        // truncating label cannot silently shorten a PDF link.
+                        label("Created with CRED", 36, 764, 235, 9, ink, bold: true)
+                        label("Voice-powered inspections and professional reporting.", 36, 776, 235, 8, muted)
                         func link(_ title: String, _ path: String, x: CGFloat, width: CGFloat) {
-                            label(title, x, 768, width, 9, blue, bold: true)
-                            let rect = CGRect(x: x - 3, y: 764, width: width + 6, height: 21)
+                            let rect = CGRect(x: x, y: 764, width: width, height: 25)
+                            let font = UIFont.boldSystemFont(ofSize: 10)
+                            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: blue]
+                            let size = (title as NSString).size(withAttributes: attributes)
+                            let origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+                            (title as NSString).draw(at: origin, withAttributes: attributes)
                             context.setURL(URL(string: "https://cred.profixiq.com/" + path)!, for: linkRect(rect))
                         }
-                        link("Create your own inspection", "sign-up", x: 354, width: 125)
-                        link("CRED for Business", "business", x: 489, width: 87)
+                        link("Create your own inspection", "sign-up", x: 276, width: 166)
+                        link("CRED for Business", "business", x: 450, width: 126)
                     }
                 }
                 func paragraph(_ text: String, bold: Bool = false, continued: String? = nil) {
