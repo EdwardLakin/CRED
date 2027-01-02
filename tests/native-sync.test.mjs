@@ -343,11 +343,21 @@ function movie(seconds, kind='vide') {
   return Buffer.concat([box('ftyp',Buffer.from('isom')),box('moov',box('mvhd',header),track),box('mdat',Buffer.from([1]))])
 }
 
+function extendedMovie(size = 17n) {
+  const header = Buffer.alloc(16)
+  header.writeUInt32BE(1)
+  header.write('mdat',4)
+  header.writeBigUInt64BE(size,8)
+  return Buffer.concat([movie(10).subarray(0,-9),header,Buffer.from([1])])
+}
+
 test('native clips require valid bounded video, verified storage, signed evidence and the correct playback key',async()=>{
   const f=fixture(), value={...finding(),note:'',videos:[]}
   await f.open()
   const files=[]
-  for(const bytes of [movie(60),movie(12)]){
+  const toEnd = movie(12)
+  toEnd.writeUInt32BE(0,toEnd.length-9)
+  for(const bytes of [movie(60),extendedMovie(),toEnd]){
     const clip={id:randomUUID(),key:randomUUID()}
     value.videos.push(clip)
     const file={id:clip.id,size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex'),video:true}
@@ -389,13 +399,13 @@ test('native clips require valid bounded video, verified storage, signed evidenc
 test('reject overlong, audio-only and malformed MP4 uploads',async()=>{
   const f=fixture()
   await f.open()
-  for(const bytes of [movie(61),movie(1,'soun'),movie(0),movie(1).subarray(0,24)]){
+  for(const bytes of [movie(61),movie(1,'soun'),movie(0),movie(1).subarray(0,24),extendedMovie(15n),extendedMovie(18n),extendedMovie(2n**63n),extendedMovie().subarray(0,-4)]){
     const clip={id:randomUUID(),key:randomUUID()}
     const file={id:clip.id,size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex'),video:true}
     const ticket=await f.call('videoUpload',{file})
     f.objects.set(ticket.url,bytes)
     const value={...finding(),videos:[clip]}
-    assert.equal((await f.call('videoPut',{value,files:[file]})).status,409)
+    assert.equal((await f.call('videoPut',{value,files:[file]})).status,422)
   }
   assert.equal(f.tables.capture_items.length,0)
 })

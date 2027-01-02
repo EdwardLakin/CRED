@@ -15,14 +15,16 @@ export function GET() {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>CRED inspection video</title>
 <style>body{margin:0;background:#09172a;color:white;font:17px system-ui;display:grid;place-items:center;min-height:100dvh}
-main{width:min(94vw,900px)}h1{font-size:1.25rem}video{width:100%;max-height:78dvh}p{color:#cbd9ed}</style>
+main{width:min(94vw,900px)}h1{font-size:1.25rem}video{width:100%;max-height:78dvh}p{color:#e5edf9}</style>
 <main><h1>CRED · Inspection video</h1><p role="status">Loading video…</p>
 <video controls playsinline hidden></video></main>
 <script>
 const [id,key]=location.hash.slice(1).split('/');
 const player=document.querySelector('video'), message=document.querySelector('p');
 function unavailable(){message.hidden=false;message.textContent='Video unavailable. Ask the inspector to check that the signed report has synced and is still active.'}
-player.onerror=unavailable;
+player.onerror=()=>{message.hidden=false;message.textContent='This video could not play. Reopen the link in your browser or try another device.'};
+if(!id || !key) message.textContent='This link is incomplete. Open the original PDF and scan the video QR code.';
+else
 fetch('/api/watch',{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,key})})
 .then(r=>{if(!r.ok)throw Error();return r.json()})
 .then(data=>{player.src=data.url;player.hidden=false;message.hidden=true}).catch(unavailable)
