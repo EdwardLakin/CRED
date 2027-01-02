@@ -30,7 +30,16 @@ export async function billing(form: FormData) {
       const price = plans[interval].price
       if (!price || !(await priceReady(interval))) throw Error('Price unavailable')
       const customer = await ensureCustomer(user.id, user.email)
-      if ((await reconcile(customer)) || Date.parse(account.pro_access_until ?? '') > Date.now()) {
+      const current = await reconcile(customer)
+      if (current && ['incomplete', 'past_due', 'unpaid'].includes(current.status)) {
+        const open = await stripe<{data: {url: string; metadata: {interval: string}}[]}>(
+          'checkout/sessions?status=open&customer=' + encodeURIComponent(customer))
+        const resume = open.data.find(session => session.metadata.interval === interval)
+        target = resume?.url || current.latest_invoice?.hosted_invoice_url ||
+          (await stripe<{url: string}>('billing_portal/sessions', {
+            customer, configuration: portal, return_url: base,
+          })).url
+      } else if (current || Date.parse(account.pro_access_until ?? '') > Date.now()) {
         target = '/dashboard/upgrade?billing=existing'
       } else {
         const open = await stripe<{

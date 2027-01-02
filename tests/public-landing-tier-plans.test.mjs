@@ -58,3 +58,17 @@ test('public plan and landing copy use the plain item vocabulary', () => {
     assert.doesNotMatch(publicPlans + page, new RegExp(retired, 'i'))
   }
 })
+
+test('the public workflow uses all four app captures and keeps business accessible from reports', () => {
+  const tour = readFileSync('app/Workflow.tsx', 'utf8')
+  const links = readFileSync('src/features/report-studio/rendering/report-footer.ts','utf8')
+  for (const step of ['Capture','Review','Approve','Export']) {
+    assert.ok(tour.includes("name: '" + step + "'"))
+    const screen = readFileSync('public/marketing/cred/' + step.toLowerCase() + '.webp')
+    assert.equal(screen.toString('ascii',8,12), 'WEBP')
+  }
+  assert.match(tour,/aria-pressed/)
+  assert.ok(links.includes('href="https://credinspections.com/business"'))
+  assert.match(page,/href="\/business"/)
+  assert.match(readFileSync('app/business/page.tsx','utf8'),/<InquiryForm/)
+})

@@ -109,3 +109,26 @@ test('CRED Pro rejects mismatched and unpaid subscriptions', async () => {
     assert.equal(await reconcile(change), null)
   }
 })
+
+test('an incomplete payment reopens checkout or its invoice without creating another subscription', async () => {
+  const source = ts.transpileModule(readFileSync('app/dashboard/upgrade/actions.ts', 'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+  }).outputText
+  for (const resume of [true,false]) {
+    const api = {}
+    const modules = {
+      'next/navigation':{redirect: url=>{throw Error(url)}},
+      '@/features/auth/server':{getCurrentUser: async()=>({id:'owner',email:'a@example.org'}),getCurrentProfile:async()=>({personal:{},user_id:'owner'})},
+      '@/features/billing/pro':{plans:{month:{price:'monthly'}},priceReady:async()=>true,accountFor:async()=>({pro_customer:'customer'}),
+        ensureCustomer:async()=>'customer',reconcile:async()=>({status:'incomplete', latest_invoice:{hosted_invoice_url:'invoice-url'}}),
+        stripe:async path=>{
+          assert.match(path,/^checkout\/sessions\?status=open/)
+          return {data:resume?[{url:'resume-url',metadata:{interval:'month'}}]:[]}
+        }}
+    }
+    new Function('require','exports','process',source)(id=>modules[id],api,{env:{CRED_PRO_PORTAL:'portal',CRED_PRO_WEBHOOK_SECRET:'mock'}})
+    const form = new FormData()
+    form.set('interval','month')
+    await assert.rejects(api.billing(form),resume?/resume-url/:/invoice-url/)
+  }
+})
