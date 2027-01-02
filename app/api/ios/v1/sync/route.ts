@@ -249,7 +249,9 @@ export async function POST(request: Request) {
       const object = await bucket.download(path(f))
       if (object.error) return unavailable()
       const bytes = Buffer.from(await object.data.arrayBuffer())
-      if ((f.video ? !validMovie(bytes) : bytes[0] !== 255 || bytes[1] !== 216) || createHash('sha256').update(bytes).digest('hex') !== f.digest) return conflict()
+      if (createHash('sha256').update(bytes).digest('hex') !== f.digest) return conflict()
+      if (f.video && !validMovie(bytes)) return fail('CRED could not verify this video. Keep the original and try exporting a new MP4 up to 60 seconds long.',422)
+      if (!f.video && (bytes[0] !== 255 || bytes[1] !== 216)) return conflict()
     }
     const current = await lookup()
     if (current.error || current.data?.status !== 'capturing' || current.data.review_status !== 'draft') return conflict()

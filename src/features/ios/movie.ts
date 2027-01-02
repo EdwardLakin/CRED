@@ -4,9 +4,21 @@ function boxes(data: Buffer, start: number, end: number) {
   const found: {type:string; start:number; end:number}[] = []
   while (start < end) {
     if (found.length >= 1024 || end - start < 8) throw Error('Invalid box')
-    const size = data.readUInt32BE(start)
-    if (size < 8 || size > end - start) throw Error('Invalid size')
-    found.push({type:data.toString('latin1', start+4, start+8), start:start+8, end:start+size})
+    let size = data.readUInt32BE(start)
+    let header = 8
+    const type = data.toString('latin1', start+4, start+8)
+    if (size === 1) {
+      // Extended-size boxes carry the total length in the next eight bytes.
+      header = 16
+      if (end - start < header) throw Error('Truncated large box')
+      const large = data.readBigUInt64BE(start+8)
+      if (large > BigInt(end-start)) throw Error('Oversized box')
+      size = Number(large)
+    } else if (size === 0 && type === 'mdat' && end === data.length) {
+      size = end - start
+    }
+    if (size < header || size > end - start) throw Error('Invalid size')
+    found.push({type, start:start+header, end:start+size})
     start += size
   }
   return found
