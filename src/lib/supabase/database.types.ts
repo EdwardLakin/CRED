@@ -1632,6 +1632,9 @@ export interface Database {
     }
     Views: Record<string, never>
     Functions: {
+      business_index: { Args: Record<never, never>; Returns: Json }
+      business_workspace: { Args: {p_team: string}; Returns: Json }
+      business_action: { Args: {p_team: string; p_op: string; p_body: Json}; Returns: undefined }
       cred_recovery_allowed: { Args: { mail_key: string; source_key: string }; Returns: boolean }
       soft_delete_documentation_item: {
         Args: {

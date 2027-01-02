@@ -1,3 +1,4 @@
+import { listBusinesses } from '../business/data'
 import { reportUsage } from '@/features/billing/report-usage'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -23,6 +24,7 @@ async function saveProfile(data:FormData) {
 export default async function MyProfile({searchParams}:{searchParams:Promise<{saved?:string;error?:string}>}){
   const {profile,supabase}=await requireSessionWorkspace()
   const allowance = await reportUsage(supabase,profile)
+  const businesses = await listBusinesses()
   const status=await searchParams
   const fields=[
     ['name','Full name',profile.full_name],['role','Report title or role',profile.inspector_role_or_title],
@@ -32,6 +34,9 @@ export default async function MyProfile({searchParams}:{searchParams:Promise<{sa
   return <main className="page-shell dashboard-shell">
     <div className="section-header page-header"><div><p className="eyebrow">{profile.organization.name}</p>
       <h1>My profile</h1><p className="muted">These details are used for web reports. Your sign-in email and access level stay the same.</p></div></div>
+    {businesses && (businesses.teams.length > 0 || businesses.invites.length > 0) && <section className="card stack">
+      <h2>CRED for Business</h2><Link href="/dashboard/business">Open teams and invitations</Link>
+    </section>}
     {profile.personal && <section className="card stack" aria-label="Subscription">
       {!allowance ? <p role="alert">Report usage is temporarily unavailable.</p> :
         allowance.plan === 'pro' ? <><h2>CRED Pro</h2><Link href="/dashboard/upgrade">Manage subscription</Link></> : <>
