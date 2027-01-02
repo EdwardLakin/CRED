@@ -280,6 +280,7 @@ struct Workspace: View {
     func commit(_ next: Inspection) throws {
         var copy = jobs
         copy[revisionIndex ?? index] = next
+        copy[revisionIndex ?? index].modifiedAt = Date()
         try archive.checkFiles(next)
         try archive.write(copy)
         jobs = copy

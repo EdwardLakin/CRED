@@ -48,6 +48,8 @@ struct Inspection: Codable, Identifiable, Equatable {
     var customer: String
     var inspector: String
     var date = Date()
+    var modifiedAt: Date?
+    var locallyArchived: Bool?
     var findings: [Finding] = []
     private(set) var reviewed = false
     var template: Template?

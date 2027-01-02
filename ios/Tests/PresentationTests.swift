@@ -2,6 +2,27 @@ import XCTest
 @testable import InspectionCore
 
 final class PresentationTests: XCTestCase {
+    func testAllIncludesSignedUntilArchivedAndRestored() throws {
+        let draft = Inspection(asset: "Roof", customer: "", inspector: "Pat")
+        let signed = SessionChoice(id: UUID(), title: "Car", signed: true)
+        let final = SessionChoice(id: UUID(), title: "Web")
+        func rows(_ tab: InspectionTab, _ archived: [SessionChoice] = []) -> Set<UUID> {
+            Set(tab.remote(drafts: [signed, SessionChoice(id: draft.id, title: draft.asset)],
+                           reports: [final], archived: archived, jobs: [draft], query: "").map(\.id))
+        }
+        XCTAssertEqual(rows(.all), [signed.id, final.id])
+        XCTAssertEqual(rows(.approved), rows(.all))
+        XCTAssertTrue(rows(.drafts).isEmpty)
+        XCTAssertEqual(rows(.all, [signed]), [final.id])
+        XCTAssertEqual(rows(.archived, [signed]), [signed.id])
+        var local = draft
+        local.locallyArchived = true
+        let restored = try JSONDecoder().decode(Inspection.self, from: JSONEncoder().encode(local))
+        XCTAssertTrue(InspectionTab.all.visible([restored], hidden: [], query: "").isEmpty)
+        XCTAssertEqual(InspectionTab.archived.visible([restored], hidden: [], query: "").count, 1)
+        XCTAssertTrue(InspectionTab.all.visible([draft], hidden: [draft.id], query: "").isEmpty)
+    }
+
     func testEmptyDraftHidesOnlyEvidenceSyncedOnDashboard() {
         var job = Inspection(asset: "New Session", customer: "", inspector: "")
         XCTAssertFalse(SaveState.synced.isVisibleOnDashboard(for: job))

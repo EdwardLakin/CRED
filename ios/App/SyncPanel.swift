@@ -99,6 +99,7 @@ final class SyncProgress: ObservableObject {
         try? FileManager.default.removeItem(at: archive.reportDirectory)
     }
 
+    @Published var archived: [SessionChoice] = []
     @Published var reports: [SessionChoice] = []
     @Published var loadedIndex = false
     @Published var choices: [SessionChoice] = []
@@ -160,9 +161,13 @@ final class SyncProgress: ObservableObject {
             }
             let drafts = try await api.list()
             let approved = try await api.list(approved: true)
+            let inactive = try await api.archivedSessions()
             try Task.checkCancellation()
-            choices = drafts
-            reports = approved
+            let hidden = Set(inactive.map(\.id))
+            archived = inactive
+            try archive.cacheArchived(inactive)
+            choices = drafts.filter { !hidden.contains($0.id) }
+            reports = approved.filter { !hidden.contains($0.id) }
             for saved in archive.savedReports() {
                 if let current = approved.first(where: { $0.id == saved.id }) {
                     if current.version != saved.version || current.title != saved.title {
@@ -174,7 +179,7 @@ final class SyncProgress: ObservableObject {
             }
             loadedIndex = true
             let queue = jobs.wrappedValue.sorted { $0.needsSync && !$1.needsSync }
-            for job in queue where !job.editingRevision {
+            for job in queue where !job.editingRevision && !hidden.contains(job.id) && job.locallyArchived != true {
                 try Task.checkCancellation()
                 guard canApply() else { return false }
                 guard problems[job.id] == nil else { continue }
@@ -247,6 +252,7 @@ final class SyncProgress: ObservableObject {
                 message = error.localizedDescription
                 if (error as? SyncFailure) == .access {
                     allowance = nil
+                    archived = []
                     choices = []
                     clearReports(archive)
                     reports = []
