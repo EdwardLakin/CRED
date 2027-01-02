@@ -40,8 +40,11 @@ test("dashboard still excludes archived and deleted sessions", () => {
   assert.match(dashboardPage, /\.is\('archived_at', null\)/);
 });
 
-test("dashboard recent-session limit remains 6", () => {
-  assert.match(dashboardPage, /\.limit\(6\)/);
+test("dashboard uses All and continues only unfinished work", () => {
+  assert.match(dashboardPage, /inspectionIndex\(\{supabase,profile\}, '', 'all', 0\)/)
+  assert.match(dashboardPage, /active.has\(row.id\)/)
+  assert.match(dashboardPage, /signedCopy=\{signed.get\(session.id\)\}/)
+  assert.match(dashboardPage, /Older inspections/)
 });
 
 test("operational action remains visible alongside management controls", () => {

@@ -1,6 +1,7 @@
 import { ReportUsage } from '@/features/billing/ReportUsage'
 import Link from 'next/link'
-import { signedArchive } from '@/features/ios/signed'
+import { InspectionTabs } from '@/features/sessions/components/InspectionTabs'
+import { inspectionIndex } from '@/features/sessions/inspection-index'
 import { redirect } from 'next/navigation'
 
 import { Card } from '@/components/ui'
@@ -53,27 +54,16 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   }
 
   const { supabase, profile } = await requireSessionWorkspace()
-  const loadPage = (offset:number) => supabase
-    .from('documentation_sessions')
-    .select('*')
-    .eq('organization_id', profile.organization_id)
-    .is('deleted_at', null)
-    .is('archived_at', null)
-    .order('created_at', { ascending: false })
-    .not('status','eq','finalized').not('review_status','eq','ready_for_delivery')
-    .order('id')
-    .range(offset,offset+5)
-    .limit(6)
-
-  const recentSessions: NonNullable<Awaited<ReturnType<typeof loadPage>>['data']> = []
-  for(let offset=0;offset<18 && recentSessions.length<6;offset+=6){
-    const {data:page,error}=await loadPage(offset)
-    if(error) throw new Error(error.message)
-    const signed=await signedArchive(supabase,profile,page.map(row=>row.id))
-    recentSessions.push(...page.filter(row=>!signed.has(row.id)).slice(0,6-recentSessions.length))
-    if(page.length<6) break
+  const {groups,signed,hasNext,sessions:recentSessions} = await inspectionIndex({supabase,profile}, '', 'all', 0)
+  const active = new Set(groups.active)
+  const visibleDrafts = recentSessions.filter(row => active.has(row.id))
+  if (!visibleDrafts.length && groups.active.length) {
+    const {data} = await supabase.from('documentation_sessions').select('*')
+      .eq('organization_id',profile.organization_id).eq('id',groups.active[0])
+      .is('deleted_at', null).is('archived_at', null).maybeSingle()
+    if (data) visibleDrafts.push(data)
   }
-  const continueSession = getContinueSession(recentSessions)
+  const continueSession = getContinueSession(visibleDrafts)
   const dashboardAction = getDashboardAction(continueSession)
   const sessionIds = recentSessions.map((session) => session.id)
   const { data: items } = sessionIds.length > 0
@@ -108,7 +98,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
 
       <ReportUsage workspace={{ supabase, profile }}  />
       <div className="page-actions">
-        <Link className="button button-secondary touch-target" href="/dashboard/sessions?filter=completed">Inspection archive</Link>
+        <Link className="button button-secondary touch-target" href="/dashboard/sessions?filter=archived">Archived inspections</Link>
         <Link className="button button-secondary touch-target" href="/dashboard/profile">My profile</Link>
       </div>
       <section className="hero-card operational-hero">
@@ -147,20 +137,22 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       <section className="stack" aria-label="Recent sessions">
         <div className="section-header">
           <div>
-            <h2>Recent Sessions</h2>
-            <p className="muted">Open the most recent work or start fresh.</p>
+            <h2>Inspections</h2>
+            <p className="muted">Completed inspections stay here until you archive them.</p>
           </div>
           <Link href="/dashboard/sessions" className="secondary-link touch-target">
-            View all
+            Search inspections
           </Link>
         </div>
 
+        <InspectionTabs groups={groups} filter="all" />
         {recentSessions.length > 0 ? (
           <div className="session-list-grid">
             {recentSessions.map((session) => (
               <SessionCard
                 key={session.id}
                 session={session}
+                signedCopy={signed.get(session.id)}
                 evidenceCount={itemCountBySession.get(session.id) ?? 0}
                 showOperationalAction
                 showArchiveAction
@@ -184,6 +176,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
             </form>
           </Card>
         )}
+        {hasNext && <Link className="button button-secondary touch-target" href="/dashboard/sessions?filter=all&page=2">Older inspections</Link>}
       </section>
     </main>
   )

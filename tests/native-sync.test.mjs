@@ -30,6 +30,7 @@ function fixture() {
         eq(k,v){rows=rows.filter(r=>r[k]===v);return this},
         in(k,values){rows=rows.filter(r=>values.includes(r[k]));return this},
         match(scope){for(const [k,v] of Object.entries(scope)) this.eq(k,v);return this},
+        not(k,op,v){assert.equal(op,'is');assert.equal(v,null);rows=rows.filter(r=>r[k]!=null);return this},
         is(k){rows=rows.filter(r=>r[k]==null);return this},
         order(k){rows.sort((a,b)=>a[k]-b[k]);return this},
         or(){rows=rows.filter(r=>r.status==='finalized'||r.review_status==='ready_for_delivery');return this},
@@ -408,4 +409,28 @@ test('reject overlong, audio-only and malformed MP4 uploads',async()=>{
     assert.equal((await f.call('videoPut',{value,files:[file]})).status,422)
   }
   assert.equal(f.tables.capture_items.length,0)
+})
+
+test('archiving and restoring checks ownership and versions and preserves signed evidence',async()=>{
+  const f=fixture()
+  await f.open()
+  const session=f.tables.documentation_sessions[0]
+  await f.call('put',{value:finding()})
+  const snapshot=await f.call('read')
+  f.tables.ios_signed_reports.push({id:randomUUID(),session_id:session.id,organization_id:organizationID,revision:snapshot.revision})
+  const [before]=(await f.call('list')).sessions
+  assert.equal(before.signed,true)
+  assert.equal((await f.call('archive',{version:'stale'})).status,409)
+  session.created_by=randomUUID()
+  assert.equal((await f.call('archive',{version:before.version})).status,409)
+  session.created_by=owner
+  assert.equal((await f.call('archive',{version:before.version})).archived,true)
+  assert.deepEqual((await f.call('list')).sessions,[])
+  const [hidden]=(await f.call('archived')).sessions
+  assert.equal(hidden.id,session.id)
+  assert.equal((await f.call('restore',{version:before.version})).status,409)
+  assert.equal((await f.call('restore',{version:hidden.version})).archived,false)
+  assert.deepEqual((await f.call('archived')).sessions,[])
+  assert.equal((await f.call('list')).sessions[0].signed,true)
+  assert.equal(f.tables.capture_items.length,1)
 })
