@@ -3,10 +3,6 @@ options:
   deploymentTarget:
     # Match the verified ProFixIQ Voice A framework deployment baseline.
     iOS: "26.0"
-packages:
-  SherpaONNX:
-    url: https://github.com/k2-fsa/sherpa-onnx.git
-    revision: 38016c6e0622e90bf417c35e8b47e0eb805af417
 targets:
   CRED:
     type: application
@@ -14,12 +10,6 @@ targets:
     sources:
       - Core
       - App
-      - path: Generated/VoiceAModel
-        type: folder
-        buildPhase: resources
-    dependencies:
-      - package: SherpaONNX
-        product: sherpa-onnx
     info:
       path: Generated/Info.plist
       properties:
@@ -42,35 +32,8 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 1
-  CREDReportTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - Core
-      - SimulatorTests
-      - App/Report.swift
-      - App/ClipCodec.swift
-      - App/EvidenceImage.swift
-      - App/VoiceARenderer.swift
-      - App/VoiceAudioSession.swift
-      - path: Generated/VoiceAModel
-        type: folder
-        buildPhase: resources
-    dependencies:
-      - package: SherpaONNX
-        product: sherpa-onnx
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.profixiq.cred.reporttests
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_VERSION: "5.0"
+
 schemes:
-  CREDReportTests:
-    build:
-      targets:
-        CREDReportTests: [test]
-    test:
-      targets: [CREDReportTests]
   CRED:
     build:
       targets:

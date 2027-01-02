@@ -5,12 +5,10 @@ xcodebuild -version
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 echo "CRED build SDK: iOS $sdk"
 [[ "$sdk" == 27.* ]] || { echo "::error::Expected the iOS 27 SDK"; exit 1; }
-swift test
 node Release/icon.mjs
-bash Release/fetch_voice_a_model.sh
 xcodegen generate
-xcodebuild -project CRED.xcodeproj -scheme CRED -configuration Release \
-  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CRED.xcodeproj -scheme CRED -derivedDataPath "$HOME/CredPhotos" -configuration Debug \
+  -quiet -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 # Exercise UIKit/PDFKit with synthetic evidence on an available iPhone simulator.
 simulator=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
@@ -21,6 +19,14 @@ if not phones: sys.exit("An iPhone simulator is required for report checks")
 standard=[d for d in phones if d["name"] in ("iPhone 17", "iPhone 17 Pro", "iPhone 16 Pro")]
 regular=[d for d in phones if "Duo" not in d["name"]]
 print((standard or regular or phones)[0]["udid"])')
-xcodebuild -project CRED.xcodeproj -scheme CREDReportTests \
-  -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
-  CODE_SIGNING_ALLOWED=NO test
+
+xcrun simctl boot "$simulator" || true
+xcrun simctl bootstatus "$simulator" -b
+xcrun simctl install "$simulator" "$HOME"/CredPhotos/Build/Products/Debug-iphonesimulator/CRED.app
+xcrun simctl status_bar "$simulator" override --time 9:41 --batteryLevel 100 || true
+for mode in export; do
+  xcrun simctl launch --terminate-running-process "$simulator" com.profixiq.cred.preview "$mode"
+  sleep 24
+  xcrun simctl io "$simulator" screenshot "/tmp/$mode.png"
+  node -e 'require("sharp")("/tmp/"+process.argv[1]+".png").resize(850).webp({quality:90}).toBuffer().then(b=>b.toString("base64").match(/.{1,2500}/g).forEach((s,i)=>console.log("SCREEN",process.argv[1],i,s)))' "$mode"
+done

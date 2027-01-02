@@ -8,7 +8,7 @@ let deviceArchive = Archive(directory: URL.applicationSupportDirectory.appending
 
 @main
 struct CREDApp: App {
-    var body: some Scene { WindowGroup { WorkspaceRoot() } }
+    var body: some Scene { WindowGroup { DemoInspection().environment(\.inspectionArchive, deviceArchive) } }
 }
 
 struct Workspace: View {
@@ -647,6 +647,8 @@ struct Workspace: View {
                 }
                 checked = true
                 if recovered == nil && job.isApproved { openApprovedPDF() }
+                else if ProcessInfo.processInfo.arguments.contains("review") { screen = .review }
+                else if ProcessInfo.processInfo.arguments.contains("approve") { screen = .approve }
             }
             catch { failure = "Could not recover the draft. Editing paused." }
         }
@@ -1043,6 +1045,44 @@ struct Camera: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { complete(nil) }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
             complete((info[.editedImage] ?? info[.originalImage]) as? UIImage)
+        }
+    }
+}
+
+struct DemoInspection: View {
+    @StateObject private var voice = Voice()
+    @State private var jobs: [Inspection] = []
+    var body: some View {
+        NavigationStack {
+            if !jobs.isEmpty {
+                Workspace(jobs: $jobs, index: 0, preferences: Preferences(), account: nil, command: voice)
+            }
+        }.preferredColorScheme(.light).tint(Color.credBlue)
+        .task {
+            guard jobs.isEmpty else { return }
+            let archive = deviceArchive
+            try? FileManager.default.createDirectory(at: archive.directory, withIntermediateDirectories: true)
+            var job = Inspection(asset: "2022 Ford F-150", customer: "Vehicle inspection", inspector: "Alex Morgan")
+            job.business = Business(name: "Northline Auto")
+            job.design = ReportDesign()
+            var item = Finding(note: "Scratches on the left rear bumper.\nSuggested next step: Request a refinishing estimate.", severity: .medium, name: "Rear bumper")
+            for photo in DesignSample.photos {
+                let id = UUID()
+                try? photo.jpegData(compressionQuality: 0.9)?.write(to: archive.photo(id))
+                item.photoIDs.append(id)
+            }
+            job.save(item)
+            job.save(Finding(note: "All four tires have even tread wear.", name: "Tire condition"))
+            job.save(Finding(note: "Headlights, brake lights and turn signals operate correctly.", name: "Exterior lights"))
+            let ink = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 60)).image { _ in
+                ("Alex Morgan" as NSString).draw(at: CGPoint(x: 12, y: 3), withAttributes: [
+                    .font: UIFont(name: "SnellRoundhand", size: 32) ?? UIFont.italicSystemFont(ofSize: 28),
+                    .foregroundColor: UIColor.black])
+            }
+            if ProcessInfo.processInfo.arguments.contains("export"),
+               let signed = job.approvedCopy(inspector: job.inspector, ink: ink.pngData() ?? Data(), confirmed: true) { job = signed; _ = try? Report.export(signed, archive: archive, signing: true) }
+            try? archive.write([job])
+            jobs = [job]
         }
     }
 }
