@@ -17,6 +17,11 @@ struct Workspace: View {
     let index: Int
     let preferences: Preferences
     let account: LinkedWorkspace?
+    private struct SyncAttempt: Equatable {
+        let pending: Inspection?
+        let retry: Int
+    }
+    @State private var syncRetry = 0
     @State private var syncMessage = ""
     @State private var showingAssets = false
     @State private var assetRequest = ""
@@ -407,7 +412,11 @@ struct Workspace: View {
         if let recovered {
             Button { open(.edit, recovered.item) } label: { ActionFace(label: "Resume unsaved item") }
         } else if screen == .export, let pdf {
-            ShareLink(item: pdf) { ActionFace(label: "Share PDF", icon: "square.and.arrow.up") }
+            if job.canShareReport {
+                ShareLink(item: pdf) { ActionFace(label: "Share PDF", icon: "square.and.arrow.up") }
+            } else if pendingSync != nil && !syncMessage.isEmpty {
+                Button { syncRetry += 1 } label: { ActionFace(label: "Retry sync") }
+            }
         } else if screen == .review {
             Button { screen = .approve } label: { ActionFace(label: "Continue to Approve", forward: true) }
                 .disabled(!job.readyForApproval).opacity(job.readyForApproval ? 1 : 0.45)
@@ -547,7 +556,7 @@ struct Workspace: View {
         .confirmationDialog("Discard this unsaved item?", isPresented: $discardSpoken, titleVisibility: .visible) {
             Button("Discard item", role: .destructive) { _ = handle(.cancel) }
         }
-        .task(id: pendingSync) { await syncSavedEvidence() }
+        .task(id: SyncAttempt(pending: pendingSync, retry: syncRetry)) { await syncSavedEvidence() }
         .onAppear { visible = true; bindVoice() }
         .onDisappear { visible = false; command.clearContext(scope) }
         .onChange(of: checked) { _, value in
