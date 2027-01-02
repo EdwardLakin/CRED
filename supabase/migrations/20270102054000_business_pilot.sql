@@ -120,7 +120,7 @@ begin
  select role into r from cred_business.members where team=p_team and user_id=actor and active;
  manages:=r in ('owner','admin');
  if p_op='accept' and r is null then
-   delete from cred_business.invites i using auth.users u
+   update cred_business.invites i set expires=now() from auth.users u
     where i.team=p_team and i.id=ref and i.expires>now() and u.id=actor
       and u.email_confirmed_at is not null and lower(u.email)=i.email returning i.role into strict target;
    insert into cred_business.members(team,user_id,role) values(p_team,actor,target)
@@ -128,16 +128,17 @@ begin
  elsif manages and p_op='invite' and (target<>'admin' or r='owner') then
    if exists(select from cred_business.members m join auth.users u on u.id=m.user_id
      where m.team=p_team and m.active and lower(u.email)=addr) then raise exception 'Already a member'; end if;
-   delete from cred_business.invites where team=p_team and email=addr and expires<=now();
-   insert into cred_business.invites(team,email,role,issuer) values(p_team,addr,target,actor) returning id into ref;
+   insert into cred_business.invites(team,email,role,issuer) values(p_team,addr,target,actor)
+   on conflict(team,email) do update set expires=excluded.expires,issuer=excluded.issuer,role=excluded.role,id=excluded.id
+   where cred_business.invites.expires<=now() returning id into strict ref;
  elsif manages and p_op='cancel' then
-   delete from cred_business.invites where team=p_team and id=ref and (role<>'admin' or r='owner');
+   update cred_business.invites set expires=now() where team=p_team and expires>now() and id=ref and (role<>'admin' or r='owner');
    if not found then raise exception 'Unavailable'; end if;
  elsif manages and p_op='remove' then
    update cred_business.members set active=false where team=p_team and user_id=person and active
     and role<>'owner' and (role<>'admin' or r='owner') and person<>actor;
    if not found then raise exception 'Unavailable'; end if;
-   delete from cred_business.invites where team=p_team and (issuer=person or email=(select lower(email) from auth.users where id=person));
+   update cred_business.invites set expires=now() where team=p_team and expires>now() and (issuer=person or email=(select lower(email) from auth.users where id=person));
    ref:=person;
  elsif manages and p_op='site' then
    insert into cred_business.sites(team,name) values(p_team,trim(p_body->>'name')) returning id into ref;
