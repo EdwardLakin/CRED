@@ -1,0 +1,39 @@
+.page {
+  min-height: 100vh;
+  color: #f5f8ff;
+  background: radial-gradient(ellipse at 10% 18%, #123464, transparent 58%), #071327;
+  padding: 0 max(6vw, (100vw - 1120px) / 2);
+}
+.page header, .page footer { padding: 26px 0; color: #bfcee4; font-size: .9rem }
+.page header { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid #ffffff24 }
+.page header a:first-child { display: flex; align-items: center }
+.page header span { background-image: url('/icons/cred-wordmark-dark.svg') !important; width: 96px }
+.page a { color: #c5dcff; font-weight: 600; text-align: right }
+.page a:hover { text-decoration: underline }
+.grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 7%; align-items: start; padding: clamp(36px,6vw,90px) 0 }
+.kicker { color: #8fc0ff; text-transform: uppercase; letter-spacing: .15em; font-size: .85rem }
+.page h1 { font-size: clamp(2.5rem,5vw,4.5rem); line-height: 1.04; letter-spacing: -.045em; margin: 18px 0; color: inherit; text-wrap: balance }
+.page h2 { color: inherit; font-size: 1.45rem; margin: 40px 0 12px }
+.page p { color: #c4d4ec; line-height: 1.6; margin: 0; font-size: 1.08rem }
+.page ol { list-style: none; padding: 0; counter-reset: step }
+.page li { position: relative; padding: 8px 0 12px 46px; counter-increment: step }
+.page li::before { content: counter(step, decimal-leading-zero); position: absolute; left: 0; color: #8fc0ff; font-weight: 700 }
+.page li p, .card p { font-size: .97rem; margin-top: 4px }
+.card { background: white; color: #112344; padding: clamp(20px,3vw,40px); border-radius: 22px; color-scheme: light }
+.card h2 { margin-top: 0; font-size: 1.8rem }
+.card p, .card small { color: #465a77 }
+.card form { display: grid; gap: 16px; margin-top: 22px }
+.card label { color: #203557; font-weight: 600; font-size: .92rem }
+.card label[hidden] { display: none }
+.card input, .card textarea { display: block; width: 100%; margin-top: 6px; background: #f8faff; color: #132542; border: 1px solid #bbc9dc; border-radius: 9px; padding: 12px; font: 400 16px/1.35 system-ui; resize: vertical }
+.card textarea::placeholder { color: #586984 }
+.card button { background: #1558e5; color: white; border: 0; border-radius: 10px; padding: 15px; font-weight: 700; cursor: pointer }
+.card button:hover { background: #1047bc }
+.card button:disabled { opacity: .7 }
+.card [role=alert] { color: #a11d34 }
+.jump { display: none }
+@media (max-width: 800px) {
+  .grid { grid-template-columns: minmax(0,1fr); gap: 26px }
+  .jump { display: inline-block; margin-top: 18px }
+  .page header { font-size: .8rem }
+}

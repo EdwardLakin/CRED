@@ -815,7 +815,8 @@ function addPageFurniture(
         .stroke();
       doc.font("Helvetica").fontSize(7.5).fillColor("#7A8495");
       if (footerLabel) {
-        doc.text(footerLabel, MARGIN_X, PAGE_HEIGHT - 31, {
+        doc.text(footerLabel, MARGIN_X, PAGE_HEIGHT - 36, {
+          height: 19, ellipsis: true,
           width: CONTENT_WIDTH / 2,
         });
       }
@@ -825,6 +826,21 @@ function addPageFurniture(
           align: "right",
           lineBreak: false,
         });
+      }
+    }
+    if (pageIndex === range.start + range.count - 1) {
+      const y = PAGE_HEIGHT - 16;
+      doc.font("Helvetica-Bold").fontSize(8).fillColor("#172033")
+        .text("Created with CRED", MARGIN_X, y, { lineBreak: false });
+      doc.font("Helvetica").fillColor("#475569")
+        .text("Voice-powered inspections and professional reporting.", 137, y, { lineBreak: false });
+      doc.font("Helvetica-Bold").fontSize(9).fillColor("#184FC2");
+      for (const [title, path, x] of [
+        ["Create your own inspection", "sign-up", 347],
+        ["CRED for Business", "business", 478],
+      ] as const) {
+        doc.text(title, x, y, { lineBreak: false });
+        doc.link(x - 3, y - 3, doc.widthOfString(title) + 6, 15, "https://cred.profixiq.com/" + path);
       }
     }
     doc.page.margins.bottom = originalBottomMargin;
