@@ -21,7 +21,7 @@ async function sendReset(email: string, source: string) {
   if (error?.code === 'user_not_found') return
   if (error || !data?.properties?.hashed_token || data.user?.email?.toLowerCase() !== email) throw Error('Unavailable')
   // Keep the one-time credential out of HTTP request URLs and email tracking redirects.
-  const url = 'https://cred.profixiq.com/reset-password#recovery=' + encodeURIComponent(data.properties.hashed_token)
+  const url = 'https://credinspections.com/reset-password#recovery=' + encodeURIComponent(data.properties.hashed_token)
   const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },

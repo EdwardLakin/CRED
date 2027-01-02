@@ -50,7 +50,7 @@ test('recovery uses a fixed CRED destination and a single untracked link',async(
   assert.equal(url,'https://api.sendgrid.com/v3/mail/send')
   assert.equal(mail.tracking_settings.click_tracking.enable,false)
   assert.equal(mail.personalizations[0].to[0].email,'test@example.org')
-  for(const part of mail.content) assert.ok(part.value.includes('https://cred.profixiq.com/reset-password#recovery=sample-token'))
+  for(const part of mail.content) assert.ok(part.value.includes('https://credinspections.com/reset-password#recovery=sample-token'))
 })
 test('unknown account returns the same response with no email',async()=>{
   assert.equal((await setup({unknown:true})('test@example.org')).length,2)
