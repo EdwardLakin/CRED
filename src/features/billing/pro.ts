@@ -22,7 +22,7 @@ type Subscription = {
   livemode: boolean
   metadata: { cred_owner?: string }
   current_period_end?: number
-  latest_invoice?: { status: string; amount_paid: number; currency: string }
+  latest_invoice?: { hosted_invoice_url?: string; status: string; amount_paid: number; currency: string }
   items: { data: Array<{ price: Price; quantity: number; current_period_end?: number }> }
 }
 export function validPrice(p: Price, interval: keyof typeof plans) {
