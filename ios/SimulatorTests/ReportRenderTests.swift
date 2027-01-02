@@ -179,7 +179,7 @@ extension ReportRenderTests {
         for (title, path) in [("Create your own inspection", "sign-up"), ("CRED for Business", "business")] {
             let text = try XCTUnwrap(pdf.findString(title, withOptions: []).first)
             XCTAssertTrue(last.annotations.contains {
-                ($0.url ?? ($0.action as? PDFActionURL)?.url)?.absoluteString == "https://cred.profixiq.com/" + path &&
+                ($0.url ?? ($0.action as? PDFActionURL)?.url)?.absoluteString == "https://credinspections.com/" + path &&
                     $0.bounds.intersects(text.bounds(for: last))
             })
         }

@@ -61,7 +61,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 // are short lived, never persisted and use a separate cookieless request.
 @MainActor
 final class WorkspaceAPI {
-    nonisolated static let site = URL(string: "https://cred.profixiq.com")!
+    nonisolated static let site = CredSite.origin
     private let session: URLSession
     let account: LinkedWorkspace?
 
@@ -148,7 +148,7 @@ final class WorkspaceAPI {
             store.getAllCookies { continuation.resume(returning: $0) }
         }
         let cookies = storedCookies.filter {
-            ["cred.profixiq.com", ".cred.profixiq.com", ".profixiq.com"].contains($0.domain)
+            CredSite.acceptsCookieDomain($0.domain)
             && $0.path == "/" && $0.name.hasPrefix("sb-")
         }
         guard !cookies.isEmpty else { throw SyncFailure.access }

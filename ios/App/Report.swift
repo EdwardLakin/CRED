@@ -269,7 +269,7 @@ enum Report {
                             let size = (title as NSString).size(withAttributes: attributes)
                             let origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
                             (title as NSString).draw(at: origin, withAttributes: attributes)
-                            context.setURL(URL(string: "https://cred.profixiq.com/" + path)!, for: linkRect(rect))
+                            context.setURL(CredSite.origin.appendingPathComponent(path), for: linkRect(rect))
                         }
                         link("Create your own inspection", "sign-up", x: 276, width: 166)
                         link("CRED for Business", "business", x: 450, width: 126)
