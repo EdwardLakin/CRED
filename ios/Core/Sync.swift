@@ -79,6 +79,12 @@ enum SyncFailure: LocalizedError, Equatable {
 
 extension Inspection {
     var webItems: [WebItem] { findings.map(WebItem.init) }
+    var canShareReport: Bool {
+        guard findings.contains(where: { !$0.clips.isEmpty }) else { return true }
+        guard let copy = signature?.copyID, let approval = web?.approval else { return false }
+        return copy == approval.id && !editingRevision && !needsSync
+    }
+
     var needsSync: Bool { !editingRevision && (evidencePending || approvalPending || assetPending) }
     var evidencePending: Bool {
         guard let web else { return true }

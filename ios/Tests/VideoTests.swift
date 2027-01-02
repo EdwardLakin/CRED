@@ -16,7 +16,9 @@ final class VideoTests: XCTestCase {
         let old = try JSONDecoder().decode(Finding.self, from: JSONEncoder().encode(item))
         XCTAssertTrue(old.clips.isEmpty)
         item.clips = [VideoClip()]
+        XCTAssertTrue(job.canShareReport)
         job.save(item)
+        XCTAssertFalse(job.canShareReport)
         XCTAssertEqual(job.findings.count, 1)
         let restored = try JSONDecoder().decode(Inspection.self, from: JSONEncoder().encode(job))
         let remote = WebSnapshot(id: job.id, title: job.asset, customer: "", date: 0, items: restored.webItems)
@@ -24,6 +26,7 @@ final class VideoTests: XCTestCase {
         confirmed.items[0].version = "1"
         job = try restored.accepting(confirmed)
         XCTAssertFalse(job.evidencePending)
+        XCTAssertFalse(job.canShareReport, "Synced clips still need a signed report")
         let extra = VideoClip()
         item.clips.append(extra)
         item.photoIDs.append(UUID())

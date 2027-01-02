@@ -164,8 +164,8 @@ struct ExportScreen: View {
             VStack(spacing: 14) {
                 ReportHeading(stage: .export, job: job)
                 if job.findings.contains(where: { !$0.clips.isEmpty }) {
-                    Text(job.web?.approval == nil || job.needsSync
-                         ? "Video links need a synced, signed report. Connect and finish syncing before sharing."
+                    Text(!job.canShareReport
+                         ? "Video links are not active yet. Sharing unlocks when this signed report and its videos finish syncing. You can still preview or save the PDF."
                          : "Anyone with a video link or QR code can play that clip.")
                         .font(.footnote).foregroundStyle(Color.credMuted)
                 }
@@ -177,7 +177,7 @@ struct ExportScreen: View {
                 Button(action: edit) {
                     Label("Edit report", systemImage: "pencil").font(.headline).foregroundStyle(Color.credBlue)
                 }
-                if document != nil { DeliveryActions(file: file, title: job.reportTitle).id(file) }
+                if document != nil && job.canShareReport { DeliveryActions(file: file, title: job.reportTitle).id(file) }
                 if let thumbnail {
                     if let document {
                         Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
