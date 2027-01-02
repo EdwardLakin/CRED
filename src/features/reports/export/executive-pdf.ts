@@ -840,7 +840,7 @@ function addPageFurniture(
         ["CRED for Business", "business", 478],
       ] as const) {
         doc.text(title, x, y, { lineBreak: false });
-        doc.link(x - 3, y - 3, doc.widthOfString(title) + 6, 15, "https://cred.profixiq.com/" + path);
+        doc.link(x - 3, y - 3, doc.widthOfString(title) + 6, 15, "https://credinspections.com/" + path);
       }
     }
     doc.page.margins.bottom = originalBottomMargin;

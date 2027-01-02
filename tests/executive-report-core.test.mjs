@@ -204,7 +204,7 @@ test("executive renderer emits a valid PDF binary with separated forms", async (
     assert.equal(pdf.subarray(0, 5).toString("ascii"), "%PDF-");
     assert.ok(pdf.byteLength > 1_000);
     for (const path of ["sign-up", "business"]) {
-      assert.equal(pdf.toString("latin1").split("https://cred.profixiq.com/" + path).length, 2);
+      assert.equal(pdf.toString("latin1").split("https://credinspections.com/" + path).length, 2);
     }
     assert.ok(pdf.byteLength < 1_000_000);
     assert.deepEqual(pdf, repeatedPdf);
