@@ -24,7 +24,7 @@ const item = z.object({
   form: z.boolean(), voice: z.boolean(), at: z.int(), photos: z.array(id).max(100), videos:z.array(clip).max(100).default([]),
 })
 const input = z.object({
-  op: z.enum(['identity','list','open','read','upload','download','put','videoUpload','videoPut','prepare','approve','retrieve','finals','revision','delete']),
+  op: z.enum(['identity','list','open','read','upload','download','put','videoUpload','videoPut','prepare','approve','retrieve','finals','revision','delete','archive','restore','archived']),
   supportsVideo: z.boolean().optional(), userID: id.optional(), organizationID: id.optional(), session: id.optional(),
   title: z.string().trim().min(1).max(180).optional(), customer: z.string().max(250).optional(),
   date: z.int().optional(), file: media.optional(), files: z.array(media).max(100).optional(),
@@ -55,25 +55,32 @@ export async function POST(request: Request) {
       .select('id,title,customer_name,created_at,updated_at,status,review_status,offline_client_id,workflow_template_id')
       .eq('organization_id', org).eq('created_by', profile.id).is('deleted_at', null).is('archived_at', null)
     // Capture edits do not necessarily touch the parent session timestamp.
-    const index = () => db.from('documentation_sessions')
+    const index = (archived = false) => {
+      const query = db.from('documentation_sessions')
       .select('id,title,updated_at,status,review_status,documentation_items!documentation_items_session_scope_fkey(id,updated_at,deleted_at),capture_items!capture_items_documentation_session_id_fkey(id,updated_at,deleted_at)')
-      .eq('organization_id',org).eq('created_by',profile.id).is('deleted_at',null).is('archived_at',null)
+      .eq('organization_id',org).eq('created_by',profile.id).is('deleted_at',null)
+      return archived ? query.not('archived_at','is',null) : query.is('archived_at',null)
+    }
     type Stamp = {id:string;updated_at:string|null;deleted_at:string|null}
     const version = (row: {updated_at:string|null;status:string;review_status:string;documentation_items:Stamp[];capture_items:Stamp[]}) => {
       const stamps = (items: Stamp[]) => items.map(i => [i.id,i.updated_at,i.deleted_at]).sort()
       return createHash('sha256').update(JSON.stringify([row.updated_at,row.status,row.review_status,
         stamps(row.documentation_items),stamps(row.capture_items)])).digest('hex')
     }
-    if (b.op === 'finals' || b.op === 'list') {
+    const modified = (row: Parameters<typeof version>[0]) =>
+      [...row.documentation_items, ...row.capture_items].reduce((latest, item) =>
+        Math.max(latest, Date.parse(item.updated_at ?? '') || 0, Date.parse(item.deleted_at ?? '') || 0),
+        Date.parse(row.updated_at ?? '') || 0) || undefined
+    if (b.op === 'finals' || b.op === 'list' || b.op === 'archived') {
       // A partial index must never be treated as proof an offline PDF was deleted.
       const sessions = []
       for (let offset = 0; ; offset += 100) {
-        const query = b.op === 'finals'
+        const query = b.op === 'archived' ? index(true) : b.op === 'finals'
           ? index().or('review_status.eq.ready_for_delivery,status.eq.finalized')
           : index().eq('status','capturing').eq('review_status','draft').is('workflow_template_id',null)
         const {data,error} = await query.order('created_at',{ascending:false}).order('id').range(offset,offset+99)
         if (error) return unavailable()
-        sessions.push(...data.map(s=>({id:s.id,title:s.title,version:version(s)})))
+        sessions.push(...data.map(s=>({id:s.id,title:s.title,version:version(s),modified:modified(s)})))
         if (data.length < 100) break
       }
       if (b.op==='list') {
@@ -84,6 +91,23 @@ export async function POST(request: Request) {
     }
     const sid = b.session
     if (!sid) return fail('Missing session.',400)
+    if (b.op === 'archive' || b.op === 'restore') {
+      const restoring = b.op === 'restore'
+      const current = await index(restoring).eq('id',sid).maybeSingle()
+      if (current.error) return unavailable()
+      if (!current.data?.updated_at || version(current.data) !== b.version) return conflict()
+      const now = new Date().toISOString()
+      const update = db.from('documentation_sessions')
+        .update({archived_at:restoring ? null : now,updated_at:now})
+        .eq('id',sid).eq('organization_id',org).eq('created_by',profile.id)
+        .eq('updated_at',current.data.updated_at).is('deleted_at',null)
+      const result = await (restoring ? update.not('archived_at','is',null) : update.is('archived_at',null))
+        .select('id').maybeSingle()
+      if (result.error) return unavailable()
+      if (!result.data) return conflict()
+      revalidateReportWorkflow(sid)
+      return reply({archived:!restoring})
+    }
     const lookup = () => owned().eq('id',sid).maybeSingle()
     let found = await lookup()
     if (found.error) return unavailable()

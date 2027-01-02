@@ -26,7 +26,7 @@ export default async function UpgradePage({ searchParams }: { searchParams: Prom
           <p className="muted">Purchases aren’t available yet.</p>
         </>}
       <Link className="button button-primary touch-target" href={resume}>{resume === '/dashboard' ? 'Back to inspections' : 'Return to draft'}</Link>
-      <Link href="/dashboard/sessions?filter=completed">Open inspection archive</Link>
+      <Link href="/dashboard/sessions?filter=completed">Open completed inspections</Link>
     </section>
   </main>
 }

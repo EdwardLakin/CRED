@@ -3,7 +3,6 @@ import Link from 'next/link'
 import type { DocumentationSession } from '../types'
 import { formatDateTime } from '../utils'
 import { archiveDocumentationSession, restoreDocumentationSession } from '../actions'
-import { SessionStatusBadge } from './SessionStatusBadge'
 import { getSessionOperationalAction, getSessionWorkflowStatus } from '../status'
 import { getSessionPrimaryTitle, getSessionSecondarySummary, type SessionCardTitleDraft } from '../display'
 import { DeleteSessionButton } from './DeleteSessionButton'
@@ -33,6 +32,9 @@ export function SessionCard({
 }) {
   const action = showOperationalAction ? getSessionOperationalAction(session) : null
   const href = signedCopy ? `/dashboard/sessions/${session.id}/report` : action?.href ?? `/dashboard/sessions/${session.id}`
+  const status = getSessionWorkflowStatus(session)
+  const label = signedCopy ? 'Completed · Signed PDF' : status === 'finalized' ? 'Completed'
+    : status === 'archived' ? 'Archived' : status === 'review' ? 'In Progress · Review' : 'In Progress'
   const createdValue = formatDateTime(session.created_at, timeZone)
   const updatedValue = formatDateTime(session.updated_at ?? session.created_at, timeZone)
   const evidenceLabel = evidenceCount === undefined ? 'Not available' : `${evidenceCount} item${evidenceCount === 1 ? '' : 's'}`
@@ -51,7 +53,7 @@ export function SessionCard({
             <h3>{primaryTitle}</h3>
             <p className="muted">{secondarySummary}</p>
           </div>
-          {signedCopy ? <strong>Signed iPhone copy</strong> : <SessionStatusBadge status={getSessionWorkflowStatus(session)} />}
+          <span className={`status-badge status-badge-${signedCopy ? 'finalized' : status}`}>{label}</span>
         </div>
         <dl className="session-meta-grid">
           <div>
@@ -59,7 +61,7 @@ export function SessionCard({
             <dd>{createdValue}</dd>
           </div>
           <div>
-            <dt>Updated</dt>
+            <dt>Updated · Synced</dt>
             <dd>{updatedValue}</dd>
           </div>
           <div>
@@ -78,6 +80,7 @@ export function SessionCard({
       {showManagementActions ? (
         <details className="session-card-manage">
           <summary className="secondary-link touch-target">Manage</summary>
+          {signedCopy && <p className="muted">Shared video links pause while this inspection is archived.</p>}
           <div className="session-card-actions">
             {renderArchiveAction ? (
               <form action={isArchived ? restoreAction : archiveAction} className="session-card-inline-action">

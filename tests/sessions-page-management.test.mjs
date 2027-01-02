@@ -60,11 +60,29 @@ test("delete action authorizes with the user before performing the scoped mutati
   assert.match(source, /return \{ ok: true \}/);
 });
 
-test("archived filter tab is present and filter links preserve search terms", () => {
-  assert.match(sessionsPage, /\['active', 'Active'\]/);
-  assert.match(sessionsPage, /\['completed', 'Inspection archive'\]/);
-  assert.match(sessionsPage, /\['archived', 'Manually archived'\]/);
-  assert.match(sessionsPage, /filter=\$\{value\}\$\{searchTerm \? `&q=\$\{encodeURIComponent\(searchTerm\)\}` : ''\}/);
+test("inspection filters preserve search and default to All across pages", async () => {
+  const tabs = readFileSync("src/features/sessions/components/InspectionTabs.tsx", "utf8")
+  assert.match(tabs, /encodeURIComponent\(search\)/)
+  assert.match(sessionsPage, /<InspectionTabs groups=\{groups\} filter=\{sessionFilter\} search=\{searchTerm\}/)
+  const ts = (await import("typescript")).default
+  const source = readFileSync("src/features/sessions/inspection-index.ts", "utf8")
+  const api = {}
+  new Function("require","exports",ts.transpileModule(source, {compilerOptions:{
+    target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS
+  }}).outputText)(()=>({}),api)
+  assert.equal(api.normalizeFilter(), "all")
+  assert.equal(api.normalizeFilter("unknown"), "all")
+  assert.deepEqual(api.tabs.map(t=>t[1]),["All","In Progress","Completed","Archived"])
+  const rows = [
+    {id:"draft"}, {id:"signed"}, {id:"final",status:"finalized"},
+    {id:"web",review_status:"ready_for_delivery"}, {id:"hidden",archived_at:"today"}
+  ]
+  const signed = new Map([["signed","copy"],["hidden","copy2"]])
+  assert.deepEqual(api.groupInspections(rows,signed),{
+    all:["draft","signed","final","web"],active:["draft"],completed:["signed","final","web"],archived:["hidden"]
+  })
+  rows[4].archived_at = null
+  assert.equal(api.groupInspections(rows,signed).completed.length,4)
 });
 
 test("management forms remain outside the main card link", () => {
