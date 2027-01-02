@@ -17,6 +17,7 @@ test('Business pilot isolates companies, invitations, assignments and approvals'
       ('${worker}','worker@example.org',null),('${reviewer}','reviewer@example.org',now());
   `)
   await db.exec(readFileSync('supabase/migrations/20270102054000_business_pilot.sql', 'utf8'))
+  await db.exec(readFileSync('supabase/migrations/20270102160000_company_templates.sql', 'utf8'))
   const get = async (sql, ...args) =>
     (await db.query('select ' + sql + ' as result', args)).rows[0].result
   const as = (uid) => db.exec("reset role; set test.uid='" + uid + "'; set role authenticated")
@@ -83,6 +84,45 @@ test('Business pilot isolates companies, invitations, assignments and approvals'
   await act('submit', { id: second, notes: 'Check trim' })
   await assert.rejects(act('approve', { id: second }))
   await assert.rejects(act('repair', { ...repair, id: second }))
+  const setup = { name: 'Possession', items: 'Doors\r\nWindows\n  \nTile' }
+  await act('template', setup)
+  await assert.rejects(act('template', { ...setup, name: 'possession' }))
+  await assert.rejects(act('template', { name: 'Empty', items: ' ' }))
+  const template = (await view()).templates[0].id
+  await act('brand', { name: 'West Homes', accent: '#1240aa', footer: 'Warranty team' })
+  await assert.rejects(act('brand', { name: 'Bad', accent: 'red' }))
+  const job = { template, site, title: 'Pre-delivery', user: worker }
+  await act('assign', job)
+  await as(other)
+  await act('site', { name: 'Another lot' }, east)
+  await assert.rejects(
+    act('assign', { ...job, site: (await view(east)).sites[0].id, user: other }, east),
+  )
+  await as(worker)
+  await assert.rejects(act('brand', { name: 'Change', accent: '#000000' }))
+  await assert.rejects(act('archive_template', { id: template }))
+  await assert.rejects(act('template', setup))
+  await as(owner)
+  await act('archive_template', { id: template })
+  await assert.rejects(act('assign', job))
+  await act('brand', { name: 'New West', accent: '#303030' })
+  await as(worker)
+  const assigned = (await view()).jobs.find((j) => j.template_name === 'Possession')
+  assert.equal(assigned.brand.name, 'West Homes')
+  assert.deepEqual(assigned.items, ['Doors', 'Windows', 'Tile'])
+  const payload = { id: assigned.id, notes: 'Bathroom tile cracked' }
+  await assert.rejects(act('submit', payload))
+  await assert.rejects(act('submit', { ...payload, answers: ['pass', 'na', null] }))
+  await assert.rejects(act('submit', { ...payload, answers: ['pass', 'na', 'invalid'] }))
+  await act('submit', { ...payload, answers: ['pass', 'na', 'issue'] })
+  await as(reviewer)
+  assert.deepEqual((await view()).jobs.find((j) => j.id === assigned.id).answers, [
+    'pass',
+    'na',
+    'issue',
+  ])
+  await act('approve', { id: assigned.id })
+  await as(owner)
   await assert.rejects(act('remove', { user: owner }))
   await act('remove', { user: worker })
   assert.equal((await view()).jobs.find((j) => j.id === id).state, 'approved')

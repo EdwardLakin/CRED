@@ -8,6 +8,9 @@ import { listBusinesses, loadBusiness } from './data'
 
 const path = '/dashboard/business'
 const operations = [
+  'brand',
+  'template',
+  'archive_template',
   'accept',
   'invite',
   'cancel',
@@ -34,14 +37,32 @@ async function change(account: string, team: string, operation: Operation, id: s
   )
     redirect(path)
   const fields = Object.fromEntries(
-    ['name', 'title', 'role', 'email', 'user', 'site', 'notes', 'due', 'issue', 'resolution'].map(
-      (key) => [key, String(data.get(key) ?? '').trim()],
-    ),
+    [
+      'name',
+      'title',
+      'role',
+      'email',
+      'user',
+      'site',
+      'notes',
+      'due',
+      'issue',
+      'resolution',
+      'accent',
+      'footer',
+      'template',
+      'items',
+    ].map((key) => [key, String(data.get(key) ?? '').trim()]),
   )
   const { error } = await supabase.rpc('business_action', {
     p_team: team,
     p_op: operation,
-    p_body: { ...fields, id: id || null, user: operation === 'remove' ? id : fields.user || null },
+    p_body: {
+      ...fields,
+      answers: data.getAll('answer').map(String),
+      id: id || null,
+      user: operation === 'remove' ? id : fields.user || null,
+    },
   })
   revalidatePath(path)
   revalidatePath('/dashboard/profile')
@@ -99,9 +120,9 @@ export default async function Business({
   return (
     <main className="page-shell dashboard-shell stack" style={{ overflowWrap: 'anywhere' }}>
       <Link href="/dashboard/profile">← My profile</Link>
-      <header>
+      <header style={{ borderLeft: '5px solid ' + (data?.brand.accent ?? '#184FC2'), paddingLeft: 16 }}>
         <p className="eyebrow">CRED for Business · Pilot</p>
-        <h1>{selected?.name ?? 'Teams and invitations'}</h1>
+        <h1>{data?.brand.name ?? selected?.name ?? 'Teams and invitations'}</h1>
         <p>
           These assignments belong to your company. Your personal reports and subscription stay separate.
         </p>
@@ -184,6 +205,86 @@ export default async function Business({
             ))}
           </details>
           <details className="card stack">
+            <summary>Company branding</summary>
+            {action(
+              'brand',
+              'Save branding',
+              <>
+                <label>
+                  Display name
+                  <input
+                    className="input"
+                    name="name"
+                    defaultValue={data.brand.name}
+                    maxLength={120}
+                    required
+                  />
+                </label>
+                <label>
+                  Accent colour <input type="color" name="accent" defaultValue={data.brand.accent} />
+                </label>
+                <label>
+                  Inspection footer
+                  <input
+                    className="input"
+                    name="footer"
+                    defaultValue={data.brand.footer}
+                    placeholder="Warranty contact or office details"
+                    maxLength={240}
+                  />
+                </label>
+                <p>
+                  Changes apply to new assignments. Existing inspections keep their original branding.
+                </p>
+              </>,
+            )}
+          </details>
+          <details className="card stack">
+            <summary>Shared templates ({data.templates.length})</summary>
+            {action(
+              'template',
+              'Save template',
+              <>
+                <label>
+                  Template name
+                  <input
+                    className="input"
+                    name="name"
+                    placeholder="Possession walkthrough"
+                    maxLength={100}
+                    required
+                  />
+                </label>
+                <label>
+                  Checklist · one item per line
+                  <textarea
+                    name="items"
+                    className="input"
+                    rows={6}
+                    required
+                    maxLength={6500}
+                    placeholder={'Exterior doors\nWindows and screens\nFlooring and tile'}
+                  />
+                </label>
+                <p>Up to 40 items, each up to 160 characters.</p>
+              </>,
+            )}
+            {data.templates.map((t) => (
+              <details className="card stack" key={t.id}>
+                <summary>
+                  {t.name} · {t.items.length} items
+                </summary>
+                <ol>
+                  {t.items.map((v, i) => (
+                    <li key={i}>{v}</li>
+                  ))}
+                </ol>
+                <p>Archiving removes this template from new assignments and preserves existing work.</p>
+                {action('archive_template', 'Archive template', null, t.id)}
+              </details>
+            ))}
+          </details>
+          <details className="card stack">
             <summary>Sites and assignments</summary>
             {action(
               'site',
@@ -218,6 +319,17 @@ export default async function Business({
                       placeholder="Possession walkthrough"
                     />
                   </label>
+                  <label>
+                    Checklist
+                    <select name="template" className="input">
+                      <option value="">Freeform inspection</option>
+                      {data.templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} · {t.items.length} items
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   {assignee()}
                 </>,
               )}
@@ -233,7 +345,34 @@ export default async function Business({
               <p className="eyebrow">
                 {j.location} · {j.state}
               </p>
+              {j.brand && (
+                <strong style={{ borderLeft: '4px solid ' + j.brand.accent, paddingLeft: 10 }}>
+                  {j.brand.name}
+                </strong>
+              )}
               <h3>{j.title}</h3>
+              {j.template_name && (
+                <p>
+                  {j.template_name} · {j.items.length} checks
+                </p>
+              )}
+              {j.items.length > 0 && j.state !== 'assigned' && (
+                <ol>
+                  {j.items.map((item, i) => (
+                    <li key={i}>
+                      {item} —{' '}
+                      <strong>{{ pass: 'Pass', issue: 'Issue', na: 'N/A' }[j.answers[i]]}</strong>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {j.state === 'assigned' && account !== j.assignee && (
+                <ol>
+                  {j.items.map((item, i) => (
+                    <li key={i}>{item}</li>
+                  ))}
+                </ol>
+              )}
               {manager && (
                 <p>
                   Inspector · {inspectors.find((m) => m.user === j.assignee)?.email ?? 'Former member'}
@@ -251,10 +390,25 @@ export default async function Business({
                 action(
                   'submit',
                   'Submit for review',
-                  <label>
-                    Findings
-                    <textarea className="input" name="notes" rows={5} maxLength={6000} required />
-                  </label>,
+                  <>
+                    {j.items.map((item, i) => (
+                      <label className="field-stack" key={i}>
+                        {i + 1}. {item}
+                        <select name="answer" required className="input" defaultValue="">
+                          <option value="" disabled>
+                            Choose result
+                          </option>
+                          <option value="pass">Pass</option>
+                          <option value="issue">Issue</option>
+                          <option value="na">Not applicable</option>
+                        </select>
+                      </label>
+                    ))}
+                    <label>
+                      Findings
+                      <textarea className="input" name="notes" rows={5} maxLength={6000} required />
+                    </label>
+                  </>,
                   j.id,
                 )}
               {j.state === 'submitted' &&
@@ -282,6 +436,7 @@ export default async function Business({
                   )}
                 </details>
               )}
+              {j.brand?.footer && <small>{j.brand.footer}</small>}
             </article>
           ))}
         </section>

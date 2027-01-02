@@ -21,3 +21,9 @@ Removing a member cancels invitations they issued. Reassign their outstanding wo
 ## Boundaries
 
 This web pilot records text findings and follow-up separately. It does not import existing personal records, issue signed reports, share data with homeowners or contractors, synchronize with native devices or start billing. Approval here is internal review only. Use the existing individual workflow for signed PDFs. Never use a customer's real inspection as a demonstration without consent.
+
+## Company checklists and branding
+
+Owners and admins can set a display name, accent colour and inspection footer. Create a shared template with one check per line, then select it when assigning an inspection. Freeform assignments remain available. To replace a template, archive it and create its successor. The original checks and branding stay on previously assigned inspections.
+
+The assigned inspector selects Pass, Issue or Not applicable for every check, then enters findings. Reviewers see the recorded answers and notes before approval. An issue does not automatically dispatch a repair. A manager decides which repairs to assign after approval. Branding applies to the web pilot, leaving personal and signed PDFs unchanged.
